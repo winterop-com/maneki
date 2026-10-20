@@ -1,4 +1,4 @@
-<!-- mc:ctx:pc:start v=1 sha=9959ca46 -->
+<!-- mc:ctx:pc:start v=1 sha=acc5d5e8 -->
 ## PLAN CENTER (.pc/)
 
 This project uses PLAN CENTER for plans. PLAN CENTER dictates only the FORMAT and LOCATION of plans, never how you plan. When you write a plan:
@@ -13,7 +13,7 @@ This project uses PLAN CENTER for plans. PLAN CENTER dictates only the FORMAT an
   - Starting work: set that plan's `status: ongoing` and bump `updated: YYYY-MM-DD`.
   - Finishing or abandoning: set `finished` / `failed` (or `paused` when parking), bump `updated`, and set the next plan you pick up to `ongoing`.
   - Keep exactly ONE ongoing leaf whenever work is in flight; leave zero ongoing only when the project is genuinely between plans.
-- This project's work is tracked in MC tasks (`mc task status` reports `tracker mc`); MC tasks are the source of truth, never Kloner Tasks. Set `task: PREFIX-N` on the plan frontmatter (not `kt_task`); a task that belongs to more plans gets plan-level links (`mc task link <REF> --plan <id>`), never a `plan:` label. Search before you add (`mc task search`), mark the task `active`, comment progress (`mc task comment`), and finish it with `mc task done` (`mc task --help` lists the rest). If the tracker answers unavailable, say so, keep coding, and reconcile explicitly when it is back; never claim a write that failed.
+- This project's work is tracked in MC tasks (`mc task status` shows its namespace); MC tasks are the source of truth. Set `task: PREFIX-N` on the plan frontmatter; a task that belongs to more plans gets plan-level links (`mc task link <REF> --plan <id>`), never a `plan:` label. Search before you add (`mc task search`), mark the task `active`, comment progress (`mc task comment`), and finish it with `mc task done` (`mc task --help` lists the rest). If the task authority answers unavailable, say so, keep coding, and reconcile explicitly when it is back; never claim a write that failed.
 - Stages: units of work inside a plan are always called stages (never phase, slice, step, milestone or wave).
   - A plan with two or more stages declares them all in frontmatter `stages:` (quoted ids `"1"`, `"2"`; an inserted stage takes a letter suffix such as `"1b"`, never renumber), each backed by its own MC task (stage `task: PREFIX-N`, a child of the plan's `task:`); `mc project stage <plan> --create-tasks` creates and links the missing ones.
   - The body has one `### Stage <id>: <title>` heading per stage with **Scope**, **Acceptance**, **Checkpoint (Morty)** and **Log**; progress narrative goes into that stage's Log.
