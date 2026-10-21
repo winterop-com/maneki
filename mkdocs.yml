@@ -34,7 +34,8 @@ nav:
   - Configuration: guides/configuration.md
   - Server:
       - maneki serve: guides/serve-unified.md
-      - maneki library: guides/library.md
+      - maneki info / list / inspect: guides/library.md
+      - maneki library (movies and series): guides/media-library.md
   - Audio:
       - audio convert: guides/convert.md
       - audio library: guides/audio-library.md
