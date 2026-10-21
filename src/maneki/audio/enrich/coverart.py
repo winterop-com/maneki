@@ -14,8 +14,8 @@ import httpx2 as httpx
 
 from maneki.audio.cover import CoverCandidate, CoverSource
 from maneki.audio.enrich import EnrichmentResult
-from maneki.audio.enrich._http import get_client, throttled_get
 from maneki.audio.metadata import AlbumSummary, SourceTrack
+from maneki.throttled_http import get_client, throttled_get, user_agent
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class CoverArtArchiveProvider:
         fall back to local cover candidates and surface the failure as a note
         on the album report.
         """
-        client = self._client or get_client()
+        client = self._client or get_client(user_agent("audio"))
         try:
             try:
                 response = throttled_get(

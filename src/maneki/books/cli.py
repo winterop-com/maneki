@@ -53,8 +53,8 @@ def import_cmd(
     ] = DEFAULT_MAX_EDGE,
 ) -> None:
     """Identify every book in INBOX, then copy and tag it into LIBRARY. The audio is never re-encoded."""
-    from maneki.audio.enrich._http import is_online
     from maneki.books.catalog import BookCatalog
+    from maneki.throttled_http import is_online
 
     console = Console()
     online = enrich if enrich is not None else is_online(host="api.audible.com")

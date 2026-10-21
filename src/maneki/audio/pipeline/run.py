@@ -73,9 +73,9 @@ def run(
     # skip probe"; False = "off". Only the auto case calls is_online so a
     # user who really wants enrichment can bypass a flaky TCP-probe path.
     if enrich is None:
-        from maneki.audio.enrich._http import is_online
+        from maneki.throttled_http import is_online
 
-        if is_online():
+        if is_online(host="musicbrainz.org"):
             enrich = True
         else:
             console.print(

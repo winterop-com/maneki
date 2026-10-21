@@ -7,7 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 import httpx2 as httpx
 import pytest
 
-from maneki.audio.enrich import _http
+from maneki import throttled_http
 from maneki.books.catalog import BookCatalog, align_chapters, choose, plain_text
 from maneki.books.models import CatalogBook, CatalogChapters, Chapter, NameGuess
 from maneki.books.names import author_from_folder, clean_title, guess_from_name, looks_like_person, split_reader
@@ -36,9 +36,9 @@ _SUMMARY = CatalogBook(
 
 @pytest.fixture(autouse=True)
 def _no_throttle(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_http, "RATE_LIMIT_SECONDS", 0.0)
-    monkeypatch.setattr(_http, "_throttles", {})
-    monkeypatch.setattr(_http, "_exhausted_ladders", {})
+    monkeypatch.setattr(throttled_http, "RATE_LIMIT_SECONDS", 0.0)
+    monkeypatch.setattr(throttled_http, "_throttles", {})
+    monkeypatch.setattr(throttled_http, "_exhausted_ladders", {})
 
 
 # --- names ---------------------------------------------------------------------

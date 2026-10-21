@@ -2,7 +2,7 @@
 
 Searches https://musicbrainz.org/ws/2/release/ for a release MBID matching the
 album's tags (album title + album artist + track count when available). Honours
-MB's 1 req/sec policy via the shared throttle in `_http`.
+MB's 1 req/sec policy via the shared throttle in `maneki.throttled_http`.
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ import logging
 import httpx2 as httpx
 
 from maneki.audio.enrich import EnrichmentResult
-from maneki.audio.enrich._http import get_client, throttled_get
 from maneki.audio.metadata import AlbumSummary, MusicBrainzIds, SourceTrack
 from maneki.audio.naming import is_various_artists, strip_edition_annotations
+from maneki.throttled_http import get_client, throttled_get, user_agent
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class MusicBrainzProvider:
             if is_various_artists(artist_query):
                 artist_query = "Various Artists"
 
-        client = self._client or get_client()
+        client = self._client or get_client(user_agent("audio"))
         notes: list[str] = []
         try:
             ids, had_hits = self._search_release(client, title, artist_query, len(tracks))
@@ -204,7 +204,7 @@ def lookup_release_year(
     if not album.strip():
         return None
     own_client = client is None
-    client = client or get_client()
+    client = client or get_client(user_agent("audio"))
     try:
         query_parts = [f'release:"{_escape(album)}"']
         if artist:

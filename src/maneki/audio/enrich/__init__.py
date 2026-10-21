@@ -36,12 +36,12 @@ class EnrichmentProvider(Protocol):
 
 def run_enrichment(album: AlbumSummary, tracks: list[SourceTrack]) -> EnrichmentResult:
     """Run MusicBrainz, then chain Cover Art Archive on the resolved MBID."""
-    from maneki.audio.enrich._http import get_client
     from maneki.audio.enrich.coverart import CoverArtArchiveProvider
     from maneki.audio.enrich.musicbrainz import MusicBrainzProvider
+    from maneki.throttled_http import get_client, user_agent
 
     merged = EnrichmentResult()
-    client = get_client()
+    client = get_client(user_agent("audio"))
     try:
         mb_result = MusicBrainzProvider(client=client).enrich(album, tracks)
         merged.musicbrainz = mb_result.musicbrainz
