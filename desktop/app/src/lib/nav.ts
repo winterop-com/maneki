@@ -169,9 +169,14 @@ export function entriesFor(caps: Capabilities | null): NavEntry[] {
 
 /** Where a reader lands with no address of their own. */
 export function homePath(caps: Capabilities | null): string {
-    // Radio alone (listening without a server) lands on the radio.
-    if (caps !== null && !caps.audio && !caps.books && caps.radio) return '/radio'
-    return caps?.audio ? MUSIC_PATH : BOOKS_PATH
+    if (caps?.audio) return MUSIC_PATH
+    if (caps !== null && !caps.books) {
+        // A movie and series server with no music or books opens on its library; radio
+        // alone (listening without a server) on the radio.
+        if (caps.library) return LIBRARY_PATH
+        if (caps.radio) return '/radio'
+    }
+    return BOOKS_PATH
 }
 
 /** Whether one address is inside a path, that path itself included. */

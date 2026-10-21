@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from 'react-router'
 
 import { AppShell } from '@/components/AppShell'
 import { useStore } from '@/hooks/use-store'
+import { homePath } from '@/lib/nav'
 import { connect, sessionStore } from '@/lib/session'
 import { setPlayerCredentials } from '@/lib/player'
 import { BooksPage } from '@/pages/Books'
@@ -110,14 +111,8 @@ export default function App() {
                 <Route path="/youtube" element={<YouTubePage />} />
                 <Route path="/youtube/c/:channelId" element={<YouTubePage />} />
                 <Route path="/youtube/v/:videoId" element={<YouTubePage />} />
-                <Route
-                    path="/"
-                    element={<Navigate to={session.capabilities?.audio ? '/music' : '/books'} replace />}
-                />
-                <Route
-                    path="*"
-                    element={<NotFound home={session.capabilities?.audio ? '/music' : '/books'} />}
-                />
+                <Route path="/" element={<Navigate to={homePath(session.capabilities ?? null)} replace />} />
+                <Route path="*" element={<NotFound home={homePath(session.capabilities ?? null)} />} />
             </Routes>
         </AppShell>
     )

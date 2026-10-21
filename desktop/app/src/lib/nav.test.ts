@@ -72,6 +72,13 @@ describe('the navigation', () => {
         expect(homePath(null)).toBe('/books')
     })
 
+    test('a movie and series server with no music or books lands on its library', () => {
+        expect(homePath(server({ library: true, radio: true, youtube: true }))).toBe('/library')
+        expect(homePath(server({ library: true, books: true }))).toBe('/books')
+        expect(homePath(server({ audio: true, library: true }))).toBe('/music')
+        expect(homePath(server({ radio: true, youtube: true }))).toBe('/radio')
+    })
+
     test('gives every entry a hint for the palette, which is where somebody is searching', () => {
         for (const entry of NAV.flatMap((section) => section.entries)) {
             expect(entry.hint.length).toBeGreaterThan(0)
