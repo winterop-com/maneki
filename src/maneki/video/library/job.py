@@ -7,28 +7,28 @@ One `LibraryJob` per server:
   `VideoLibraryWatcher`), whose changes queue an incremental scan of that folder;
 - a mount poller (`check_folders_online` every 60 s) that flips folders whose
   volume went or came back, and queues a scan of every folder that came back;
-- `request_scan(full)` for the admin Rescan button, refused while a run is going;
+- `request_scan(full)` for the admin Rescan button and folder changes; while a
+  run is going it queues one follow-up whole-library run (repeats coalesce);
 - `status()`, fed by the scanner's and the matcher's progress callbacks.
 
 Runs never overlap: work is queued (one whole-library run, and a set of folders)
 and drained by one runner task. A scan that raises is logged and the job stays
 usable; stopping the server aborts a running scan at its next progress tick.
 
-The scanner and matcher are resolved when first called, so the defaults stay
-the real `scanner.scan_all` / `metadata.enrich_pending` while tests inject fakes.
+The scanner and matcher default to the real `scanner.scan_all` /
+`metadata.enrich_pending`; tests inject fakes.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib
 import logging
 import threading
 import time
 from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Any, Literal, Protocol, cast, get_args
+from typing import Literal, Protocol, cast, get_args
 
 from pydantic import BaseModel, ConfigDict
 from watchdog.events import (
@@ -43,9 +43,10 @@ from watchdog.events import (
     FileSystemEvent,
 )
 
+from maneki.video.library import metadata, scanner
 from maneki.video.library.config import LibrarySettings
 from maneki.video.library.db import LibraryDB
-from maneki.video.library.models import LibraryFolder
+from maneki.video.library.models import LibraryFolder, Progress
 from maneki.video.serve.watcher import DEFAULT_DEBOUNCE_S, VideoLibraryWatcher
 
 log = logging.getLogger(__name__)
@@ -66,8 +67,6 @@ _CHANGE_EVENTS: list[type[FileSystemEvent]] = [
 ScanPhase = Literal["idle", "walking", "probing", "matching", "artwork"]
 _PHASES: frozenset[str] = frozenset(get_args(ScanPhase))
 
-# (phase, done, total), called by the scanner and the matcher as they go.
-type Progress = Callable[[str, int, int], None]
 
 DEFAULT_POLL_INTERVAL_S = 60.0
 # How long server shutdown waits for a running scan to notice it should stop.
@@ -123,11 +122,6 @@ class _Stopping(BaseException):
     """
 
 
-def _wave_b(module: str, name: str) -> Any:
-    """`maneki.video.library.<module>.<name>`, imported on first use."""
-    return getattr(importlib.import_module(f"maneki.video.library.{module}"), name)
-
-
 class LibraryJob:
     """Startup scan, folder watchers, mount poller and scan status for one server."""
 
@@ -154,10 +148,10 @@ class LibraryJob:
         self._db = db
         self._fixed_settings = settings
         self._settings_provider = settings_provider
-        self._scan = scan
-        self._enrich = enrich
-        self._check_online = check_online
-        self._scan_folder = scan_folder
+        self._scan: ScanAll = scan or scanner.scan_all
+        self._enrich: Enrich = enrich or metadata.enrich_pending
+        self._check_online: CheckOnline = check_online or scanner.check_folders_online
+        self._scan_folder: ScanFolder = scan_folder or scanner.scan_folder
         self._poll_interval_s = poll_interval_s
         self._debounce_s = debounce_s
 
@@ -196,11 +190,17 @@ class LibraryJob:
         self._poller = self._loop.create_task(self._poll_forever())
 
     def request_scan(self, full: bool = False) -> bool:
-        """Start a whole-library run; False while one (or a folder scan) is running. Any thread."""
+        """Queue a whole-library run; `status().running` is true when this returns. Any thread.
+
+        While a run is going, one follow-up run is queued instead (repeated
+        requests coalesce into it, `full` if any of them asked for it), so a
+        folder added or retyped mid-scan is still scanned. False only before
+        `start()` or once the job is stopping.
+        """
         with self._lock:
-            if self._stopping or self._loop is None or self._active:
+            if self._stopping or self._loop is None:
                 return False
-            self._want_all = full
+            self._want_all = bool(self._want_all) or full
             self._kick_locked()
         return True
 
@@ -283,21 +283,18 @@ class LibraryJob:
         settings = self.settings()
         try:
             if work[0] == "all":
-                scan: ScanAll = self._scan or _wave_b("scanner", "scan_all")
-                scan(self._db, settings, full=work[1], progress=self._progress)
+                self._scan(self._db, settings, full=work[1], progress=self._progress)
             else:
                 folder = self._db.get_folder(work[1])
                 if folder is None or not folder.online or not _configured(settings, folder):
                     return
-                scan_folder: ScanFolder = self._scan_folder or _wave_b("scanner", "scan_folder")
-                scan_folder(self._db, folder, full=False, progress=self._progress)
+                self._scan_folder(self._db, folder, full=False, progress=self._progress)
         except _Stopping:
             return
         except Exception:
             log.exception("library: scan failed (%s)", "all folders" if work[0] == "all" else f"folder {work[1]}")
         try:
-            enrich: Enrich = self._enrich or _wave_b("metadata", "enrich_pending")
-            enrich(self._db, settings, progress=self._progress)
+            self._enrich(self._db, settings, progress=self._progress)
         except _Stopping:
             return
         except Exception:
@@ -312,8 +309,7 @@ class LibraryJob:
 
     async def _poll_once(self) -> None:
         try:
-            check: CheckOnline = self._check_online or _wave_b("scanner", "check_folders_online")
-            changed = await asyncio.to_thread(check, self._db)
+            changed = await asyncio.to_thread(self._check_online, self._db)
         except Exception:
             log.exception("library: folder online check failed")
             return

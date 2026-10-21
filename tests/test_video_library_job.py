@@ -1,4 +1,4 @@
-"""`LibraryJob`: startup run, rescan refusal while running, failure recovery, mount poller, watchers, shutdown."""
+"""`LibraryJob`: startup run, follow-up runs while running, failure recovery, mount poller, watchers, shutdown."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ import pytest
 
 from maneki.video.library.config import FolderConfig, LibrarySettings
 from maneki.video.library.db import LibraryDB
-from maneki.video.library.job import LibraryJob, Progress
-from maneki.video.library.models import FolderType, LibraryFolder, SourceProbe, SourceState
+from maneki.video.library.job import LibraryJob
+from maneki.video.library.models import FolderType, LibraryFolder, Progress, SourceProbe, SourceState
 
 
 @pytest.fixture
@@ -137,23 +137,30 @@ async def test_start_scans_then_enriches_and_reports_progress(
         await job.stop()
 
 
-async def test_request_scan_is_refused_while_running(db: LibraryDB, settings: LibrarySettings, fakes: Fakes) -> None:
+async def test_request_scan_while_running_queues_one_follow_up_run(
+    db: LibraryDB, settings: LibrarySettings, fakes: Fakes
+) -> None:
     job = _job(db, settings, fakes)
     # Not started yet: nothing can run.
     assert job.request_scan() is False
     fakes.scan_gate = threading.Event()
     await job.start()
     try:
-        await _until(lambda: job.status().phase == "walking")
-        assert job.request_scan() is False
-        assert job.request_scan(full=True) is False
+        await _until(lambda: fakes.calls == ["scan full=False"])  # the startup scan is in the scanner
+        # Mid-run requests (a folder added, a retype) coalesce into one follow-up, full if any asked.
+        assert job.request_scan() is True
+        assert job.request_scan(full=True) is True
+        assert job.request_scan() is True
         fakes.scan_gate.set()
-        await _until(lambda: not job.status().running)
-        fakes.scan_gate = None
-        # Accepted from another thread too, the way a threadpool route calls it.
-        assert await asyncio.to_thread(job.request_scan, True) is True
-        await _until(lambda: fakes.calls.count("enrich") == 2)
+        await _until(lambda: fakes.calls.count("enrich") == 2 and not job.status().running)
         assert fakes.calls == ["scan full=False", "enrich", "scan full=True", "enrich"]
+        fakes.scan_gate = None
+        # Idle: accepted from another thread too (the way a threadpool route calls it), and
+        # `running` is already true when it returns, before the runner task got to run.
+        assert await asyncio.to_thread(job.request_scan, False) is True
+        assert job.status().running is True
+        await _until(lambda: fakes.calls.count("enrich") == 3)
+        assert fakes.calls[-2:] == ["scan full=False", "enrich"]
     finally:
         await job.stop()
 
