@@ -91,6 +91,9 @@ export function gridQuery(view: GridView, offset: number, limit = GRID_PAGE): st
 /** Where the library opens. */
 export const LIBRARY_HOME = '/library'
 
+/** The admin's folders screen. */
+export const LIBRARY_FOLDERS = '/library/admin/folders'
+
 export function gridHref(kind: GridKind, view?: GridView): string {
     const query = view === undefined ? '' : new URLSearchParams(paramsOf(view)).toString()
     return `/library/${kind}${query === '' ? '' : `?${query}`}`

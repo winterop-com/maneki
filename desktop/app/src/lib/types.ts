@@ -410,3 +410,34 @@ export interface LibrarySearchResults {
     series: LibraryItemCard[]
     episodes: LibraryEpisodeCard[]
 }
+
+export type LibraryFolderType = 'movies' | 'series'
+
+/** A configured library folder, as only an admin sees it: the disk path is the point here. */
+export interface LibraryFolderView {
+    id: number
+    path: string
+    type: LibraryFolderType
+    online: boolean
+    items: number
+    sources: number
+    missing: number
+    offline: number
+    last_scan_at: number | null
+}
+
+/** One title a provider offers for a fix match. The poster is the provider's own image address. */
+export interface LibraryMatchCandidate {
+    provider: 'tmdb' | 'tvdb'
+    provider_id: number
+    title: string
+    year: number | null
+    overview: string | null
+    poster_url: string | null
+}
+
+/** What a remove-missing run removes, or would remove on a dry run. */
+export interface LibraryCleanup {
+    sources: number
+    items: number
+}

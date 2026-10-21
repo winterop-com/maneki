@@ -24,10 +24,14 @@ import type {
     BookSummary,
     Capabilities,
     CollectionSummary,
+    LibraryCleanup,
     LibraryEpisodeCard,
+    LibraryFolderType,
+    LibraryFolderView,
     LibraryHome,
     LibraryItemCard,
     LibraryItemDetail,
+    LibraryMatchCandidate,
     LibraryPage,
     LibraryProgress,
     LibrarySearchResults,
@@ -175,6 +179,17 @@ async function refusalOf(response: Response): Promise<string> {
     try {
         const body = (await response.json()) as { detail?: unknown }
         if (typeof body.detail === 'string') return body.detail
+        // A request the server's own validation turned down: a list of what was wrong with it.
+        if (Array.isArray(body.detail)) {
+            const said = body.detail
+                .map((one: unknown) =>
+                    typeof one === 'object' && one !== null && 'msg' in one && typeof one.msg === 'string'
+                        ? one.msg
+                        : null,
+                )
+                .filter((msg): msg is string => msg !== null)
+            if (said.length > 0) return said.join('; ')
+        }
     } catch {
         // A refusal that is not JSON still has a status, which is what the caller shows.
     }
@@ -500,4 +515,40 @@ export const library = {
             return 0
         }
     },
+
+    // Admin only. The server refuses everybody else; the screens do not offer these to them.
+
+    /** Read every folder again. False when a scan was already running, which is then the one. */
+    scan: (): Promise<{ started: boolean }> => send(`${videoMount}/library/scan`, 'POST'),
+    /** What a provider calls titles like this one. */
+    matchSearch: (
+        kind: 'movie' | 'series',
+        query: string,
+        year: number | null,
+    ): Promise<LibraryMatchCandidate[]> => {
+        const params = new URLSearchParams({ kind, q: query.trim() })
+        if (year !== null) params.set('year', String(year))
+        return request(`${videoMount}/library/match/search?${params.toString()}`)
+    },
+    /** Match an item by hand. The answer may be another item: one that already had that title. */
+    match: (
+        itemId: number,
+        candidate: Pick<LibraryMatchCandidate, 'provider' | 'provider_id'>,
+    ): Promise<LibraryItemDetail> =>
+        send(`${videoMount}/library/items/${String(itemId)}/match`, 'POST', {
+            provider: candidate.provider,
+            provider_id: candidate.provider_id,
+        }),
+    unmatch: (itemId: number): Promise<LibraryItemDetail> =>
+        send(`${videoMount}/library/items/${String(itemId)}/match`, 'DELETE'),
+    folders: (): Promise<LibraryFolderView[]> => request(`${videoMount}/library/folders`),
+    addFolder: (path: string, type: LibraryFolderType): Promise<LibraryFolderView> =>
+        send(`${videoMount}/library/folders`, 'POST', { path: path.trim(), type }),
+    setFolderType: (folderId: number, type: LibraryFolderType): Promise<LibraryFolderView> =>
+        send(`${videoMount}/library/folders/${String(folderId)}`, 'PATCH', { type }),
+    removeFolder: (folderId: number): Promise<void> =>
+        send(`${videoMount}/library/folders/${String(folderId)}`, 'DELETE'),
+    /** Sources gone from their disks, and the items left with none. A dry run only counts them. */
+    removeMissing: (dryRun: boolean): Promise<LibraryCleanup> =>
+        send(`${videoMount}/library/cleanup/missing?dry_run=${String(dryRun)}`, 'POST'),
 }
