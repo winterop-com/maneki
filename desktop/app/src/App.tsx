@@ -15,6 +15,7 @@ import {
     LibrarySeasonPage,
     LibrarySeriesPage,
 } from '@/pages/Library'
+import { LibraryFoldersPage } from '@/pages/LibraryFolders'
 import { LibraryItemPage } from '@/pages/LibraryItem'
 import { LibraryWatchPage } from '@/pages/LibraryWatch'
 import { MusicPage } from '@/pages/Music'
@@ -92,6 +93,7 @@ export default function App() {
                     <Route path="series/:seriesId/season/:seasonNo" element={<LibrarySeasonPage />} />
                     <Route path="item/:itemId" element={<LibraryItemPage />} />
                     <Route path="search" element={<LibrarySearchPage />} />
+                    <Route path="admin/folders" element={<LibraryFoldersPage />} />
                 </Route>
                 <Route path="/library/watch/:itemId" element={<LibraryWatchPage />} />
                 <Route path="/music" element={<MusicPage />} />
