@@ -213,7 +213,8 @@ def _rel_dirs(path: PurePath, folder_root: PurePath | None) -> list[str]:
 
 def _guess(name: str, kind: Literal["movie", "episode"], **options: Any) -> Mapping[str, Any]:
     try:
-        return guessit(name, {"type": kind, **options})
+        result: Mapping[str, Any] = guessit(name, {"type": kind, **options})
+        return result
     except Exception:  # noqa: BLE001 - guessit raises its own errors on odd input; parse what we can
         log.warning("library parse: guessit failed on %r", name, exc_info=True)
         return {}
