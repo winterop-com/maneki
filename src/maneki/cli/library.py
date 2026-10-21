@@ -1,7 +1,8 @@
 """`maneki library` - index the configured movie and series folders into `library.db`.
 
 Works without a running server: `scan` walks the `[[library.folders]]` of
-`maneki.toml` into the library DB in the data dir, `status` reads it back.
+`maneki.toml` into the library DB in the data dir and then matches what is new
+against TMDB/TVDB (`--no-metadata` skips that), `status` reads it back.
 """
 
 from __future__ import annotations
@@ -24,7 +25,8 @@ from maneki.video.library.models import ItemCardRow, ItemKind, MatchState
 
 if TYPE_CHECKING:
     # The scanner pulls in guessit; imported by `scan` only so `maneki --help` stays quick.
-    from maneki.video.library.scanner import Progress as ScanProgress
+    from maneki.video.library.metadata import EnrichReport
+    from maneki.video.library.models import Progress as ScanProgress
     from maneki.video.library.scanner import ScanReport
 
 library_app = typer.Typer(
@@ -75,8 +77,13 @@ def scan_cmd(
         bool,
         typer.Option("--full", help="Fingerprint and ffprobe every file again, not only new or changed ones."),
     ] = False,
+    no_metadata: Annotated[
+        bool,
+        typer.Option("--no-metadata", help="Only scan the files; skip matching and artwork (TMDB/TVDB)."),
+    ] = False,
 ) -> None:
-    """Scan the configured folders: new, changed, moved and missing files (filesystem only)."""
+    """Scan the configured folders (new, changed, moved and missing files), then fetch metadata and artwork."""
+    from maneki.video.library.metadata import enrich_pending
     from maneki.video.library.scanner import check_folders_online, scan_folder, sync_folders
 
     console = Console()
@@ -85,6 +92,7 @@ def scan_cmd(
     db_path = library_db_path(settings)
     console.print(f"[dim]library DB[/] {db_path}")
     results: list[tuple[FolderConfig, ScanReport]] = []
+    enriched: EnrichReport | None = None
     with LibraryDB.open(db_path) as db:
         sync_folders(db, settings)
         check_folders_online(db)
@@ -104,7 +112,13 @@ def scan_cmd(
                 on_progress = _progress_to(bar, task, configured.path.name)
                 results.append((configured, scan_folder(db, row, full=full, progress=on_progress)))
                 bar.remove_task(task)
+            if not no_metadata:
+                task = bar.add_task("matching", total=None)
+                enriched = enrich_pending(db, settings, progress=_progress_to(bar, task, "metadata"))
+                bar.remove_task(task)
     _print_reports(console, results)
+    if enriched is not None:
+        _print_enrich(console, enriched)
 
 
 def _progress_to(bar: Progress, task: TaskID, label: str) -> ScanProgress:
@@ -145,6 +159,23 @@ def _print_reports(console: Console, results: list[tuple[FolderConfig, ScanRepor
             console.print(f"  {error}", markup=False, highlight=False)
         if len(report.errors) > _MAX_ERRORS_SHOWN:
             console.print(f"  [dim]... {len(report.errors) - _MAX_ERRORS_SHOWN} more[/]")
+
+    relinked = sum(report.relinked for _, report in results)
+    if relinked:
+        console.print(f"\n[dim]{relinked:,} files moved to items of their folder's new type[/]")
+
+
+def _print_enrich(console: Console, report: EnrichReport) -> None:
+    console.print("\n[bold cyan]Metadata[/]")
+    console.print(
+        f"  matched {report.matched:,}  unmatched {report.unmatched:,}  "
+        + (f"[red]failed {report.failed:,}[/]" if report.failed else "failed 0")
+        + f"  artwork {report.artwork:,}  "
+        + (f"[yellow]artwork failed {report.artwork_failed:,}[/]" if report.artwork_failed else "artwork failed 0")
+        + f"  [dim]{report.duration_s:.1f}s[/]"
+    )
+    for message in report.messages:
+        console.print(f"  [yellow]disabled[/] {message}", highlight=False)
 
 
 def _all_cards(db: LibraryDB, kind: ItemKind) -> Iterator[ItemCardRow]:

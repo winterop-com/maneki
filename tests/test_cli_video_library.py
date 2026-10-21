@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from maneki.cli import app
+from maneki.video.library import metadata as metadata_mod
 from maneki.video.library import scanner
 from maneki.video.library.models import SourceProbe
 
@@ -88,6 +89,28 @@ def test_status_unmatched_lists_items_on_a_fallback_key(runner: CliRunner, libra
     assert "movie:heat:1995" in result.output
     assert "series:severance" in result.output
     assert "Alien" not in result.output.split("Unmatched", 1)[1]
+
+
+def test_scan_then_matches_and_reports_disabled_providers(runner: CliRunner, library: Path) -> None:
+    # No keys in this config: the matcher runs keyless and says why each provider was skipped.
+    result = runner.invoke(app, ["library", "scan"])
+
+    assert result.exit_code == 0, result.output
+    metadata = result.output.split("Metadata", 1)[1]
+    assert "matched 0  unmatched 0  failed 0  artwork 0  artwork failed 0" in metadata
+    assert "disabled tmdb: no API key configured" in metadata
+    assert "disabled tvdb: no API key configured" in metadata
+
+
+def test_scan_no_metadata_skips_matching(runner: CliRunner, library: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def enrich_pending(*args: object, **kwargs: object) -> None:
+        raise AssertionError("--no-metadata must not match")
+
+    monkeypatch.setattr(metadata_mod, "enrich_pending", enrich_pending)
+    result = runner.invoke(app, ["library", "scan", "--no-metadata"])
+
+    assert result.exit_code == 0, result.output
+    assert "Metadata" not in result.output
 
 
 def test_scan_one_folder(runner: CliRunner, library: Path) -> None:
