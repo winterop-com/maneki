@@ -78,7 +78,10 @@ def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("MANEKI_CONFIG", str(cfg))
     Settings.model_config["toml_file"] = str(cfg)  # restored by the conftest isolation fixture
-    cfg.write_text('# my config\n[library]\ntmdb_api_key = "keep"\n\n[server]\nusername = "admin"\n', encoding="utf-8")
+    cfg.write_text(
+        '# my config\n[library]\ntmdb_api_key = "keep"\ntvdb_api_key = "keep"\n\n[server]\nusername = "admin"\n',
+        encoding="utf-8",
+    )
     reset_settings_cache()
     yield cfg
     reset_settings_cache()
@@ -256,6 +259,21 @@ def test_match_search_provider_failure_is_502(h: Harness) -> None:
     assert "tmdb answered 503" in r.json()["detail"]
 
 
+def test_match_search_without_the_provider_key_says_so(h: Harness) -> None:
+    h.config.write_text('[library]\ntvdb_api_key = "set"\n', encoding="utf-8")
+    reset_settings_cache()
+
+    r = h.client.get(f"{BASE}/match/search", params={"kind": "movie", "q": "heat"}, headers=ADMIN)
+
+    assert r.status_code == 409 and "No TMDB API key" in r.json()["detail"]
+    assert h.client.get(f"{BASE}/match/search", params={"kind": "series", "q": "x"}, headers=ADMIN).status_code == 200
+    h.config.write_text("[library]\n", encoding="utf-8")
+    reset_settings_cache()
+    r = h.client.get(f"{BASE}/match/search", params={"kind": "series", "q": "x"}, headers=ADMIN)
+    assert r.status_code == 409 and "tvdb_pin" in r.json()["detail"]
+    assert h.calls.searches == [("series", "x", None)]
+
+
 def test_manual_match_returns_detail_and_survives_a_rematching_enrich(h: Harness) -> None:
     folder = h.db.upsert_folder(_dir(h, "Movies"), FolderType.MOVIES)
     wrong = _movie(h, folder, "Matrix")
@@ -413,7 +431,7 @@ def test_add_folder_writes_toml_syncs_and_requests_a_scan(h: Harness) -> None:
         "last_scan_at": None,
     }
     text = h.config.read_text(encoding="utf-8")
-    assert text.startswith('# my config\n[library]\ntmdb_api_key = "keep"\n')
+    assert text.startswith('# my config\n[library]\ntmdb_api_key = "keep"\ntvdb_api_key = "keep"\n')
     assert _config_folders(h) == [{"path": str(path), "type": "movies"}]
     assert tomllib.loads(text)["server"] == {"username": "admin"}
     assert h.calls.synced == [[str(path)]]
@@ -474,7 +492,7 @@ def test_unwritable_config_is_409_and_file_untouched(h: Harness) -> None:
     assert h.calls.scans == []
 
 
-def test_change_folder_type_rewrites_toml_and_requests_a_full_scan(h: Harness) -> None:
+def test_change_folder_type_rewrites_toml_and_requests_a_scan(h: Harness) -> None:
     path = _dir(h, "Shows")
     folder_id = h.client.post(f"{BASE}/folders", json={"path": str(path), "type": "movies"}, headers=ADMIN).json()["id"]
 
@@ -485,11 +503,11 @@ def test_change_folder_type_rewrites_toml_and_requests_a_full_scan(h: Harness) -
     assert _config_folders(h) == [{"path": str(path), "type": "series"}]
     folder = h.db.get_folder(folder_id)
     assert folder is not None and folder.type is FolderType.SERIES
-    assert h.calls.scans == [False, True]
+    assert h.calls.scans == [False, False]  # incremental: the scanner re-resolves misfit links anyway
 
     # Same type again: nothing to write, nothing to rescan.
     assert h.client.patch(f"{BASE}/folders/{folder_id}", json={"type": "series"}, headers=ADMIN).status_code == 200
-    assert h.calls.scans == [False, True]
+    assert h.calls.scans == [False, False]
     assert h.client.patch(f"{BASE}/folders/{folder_id}", json={"type": "music"}, headers=ADMIN).status_code == 422
     assert h.client.patch(f"{BASE}/folders/99999", json={"type": "movies"}, headers=ADMIN).status_code == 404
 

@@ -35,6 +35,18 @@ from maneki.video.library.providers.models import MatchCandidate, ProviderError,
 # Fix match searches TMDB for movies and TVDB for series (plan decision).
 _PROVIDER_OF: dict[ItemKind, ProviderName] = {ItemKind.MOVIE: "tmdb", ItemKind.SERIES: "tvdb"}
 
+# What a match search without the provider's key answers: the search cannot run, so it says why.
+_NO_KEY: dict[ProviderName, str] = {
+    "tmdb": (
+        "No TMDB API key is set on this server. Add tmdb_api_key under [library] in maneki.toml "
+        "(or MANEKI_TMDB_API_KEY) to search TMDB."
+    ),
+    "tvdb": (
+        "No TVDB API key is set on this server. Add tvdb_api_key under [library] in maneki.toml "
+        "(or MANEKI_TVDB_API_KEY), and tvdb_pin for a user-supported key, to search TVDB."
+    ),
+}
+
 
 class FolderView(BaseModel):
     """One library folder on the admin folders screen, with its counts."""
@@ -163,9 +175,14 @@ def build_library_admin_router(
         q: str = Query(min_length=1),
         year: int | None = None,
     ) -> list[MatchCandidate]:
-        """Provider candidates for a title: TMDB for movies, TVDB for series."""
+        """Provider candidates for a title: TMDB for movies, TVDB for series; 409 without that provider's key."""
+        settings = settings_provider()
+        if kind == "movie" and not settings.has_tmdb_key:
+            raise HTTPException(status_code=409, detail=_NO_KEY["tmdb"])
+        if kind == "series" and not settings.has_tvdb_key:
+            raise HTTPException(status_code=409, detail=_NO_KEY["tvdb"])
         try:
-            return metadata.search_candidates(settings_provider(), kind, q.strip(), year)
+            return metadata.search_candidates(settings, kind, q.strip(), year)
         except ProviderError as exc:
             raise HTTPException(status_code=502, detail=f"metadata provider failed: {exc}") from exc
 
@@ -221,7 +238,11 @@ def build_library_admin_router(
 
     @router.patch("/folders/{folder_id}", response_model=FolderView)
     def change_folder_type(folder_id: int, body: FolderTypeChange) -> FolderView:
-        """Change a folder's type; the full scan it requests re-resolves the folder's items."""
+        """Change a folder's type; the scan it requests re-resolves the files of the folder under the new type.
+
+        An incremental scan is enough: the scanner re-resolves every file whose
+        links do not fit its folder's type, changed or not, so nothing is re-read.
+        """
         folder = folder_or_404(folder_id)
         path = Path(folder.path)
         with config_lock:
@@ -235,7 +256,7 @@ def build_library_admin_router(
             updated[index] = FolderConfig(path=path, type=body.type)
             sync(save_folders(updated))
             folder = synced_folder(path)
-        job_request_scan(True)
+        job_request_scan(False)
         return view(folder)
 
     @router.delete("/folders/{folder_id}", status_code=204)
