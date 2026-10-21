@@ -24,6 +24,15 @@ import type {
     BookSummary,
     Capabilities,
     CollectionSummary,
+    LibraryEpisodeCard,
+    LibraryHome,
+    LibraryItemCard,
+    LibraryItemDetail,
+    LibraryPage,
+    LibraryProgress,
+    LibrarySearchResults,
+    LibrarySeasonCard,
+    LibraryStatus,
     VideoBrowse,
     VideoEntry,
     VideoProgress,
@@ -35,7 +44,16 @@ import type {
     YouTubeTab,
     YouTubeVideo,
 } from '@/lib/types'
-import { VIDEO_MOUNT, hlsPath, posterPath, streamPath, subtitlePath, thumbnailPath } from '@/lib/video'
+import { artworkPath, gridQuery, type GridKind, type GridView } from '@/lib/library'
+import {
+    VIDEO_MOUNT,
+    hlsPath,
+    posterPath,
+    streamPath,
+    subtitleKey,
+    subtitlePath,
+    thumbnailPath,
+} from '@/lib/video'
 
 /** A server's answer that was not a success. */
 export class ApiError extends Error {
@@ -392,4 +410,76 @@ export const video = {
     thumbnailUrl: (id: string, token?: number): string => mediaUrl(thumbnailPath(videoMount, id, token)),
     posterUrl: (id: string, token?: number): string => mediaUrl(posterPath(videoMount, id, token)),
     subtitleUrl: (id: string, trackId: string): string => mediaUrl(subtitlePath(videoMount, id, trackId)),
+}
+
+/** What a progress report for a library item carries. */
+export interface LibraryPlace {
+    position_s: number
+    duration_s: number | null
+    source_id: number
+}
+
+/**
+ * The movie and series library, under the video mount: `/video/api/library/*`.
+ *
+ * Ids are the library DB's integers. Artwork, HLS and subtitle addresses are handed to the browser
+ * and so carry the token the same way the folder browser's poster and stream addresses do.
+ */
+export const library = {
+    status: (): Promise<LibraryStatus> => request(`${videoMount}/library/status`),
+    home: (): Promise<LibraryHome> => request(`${videoMount}/library/home`),
+    /** One page of the movies or the series grid. */
+    grid: (kind: GridKind, view: GridView, offset: number): Promise<LibraryPage<LibraryItemCard>> =>
+        request(`${videoMount}/library/${kind}?${gridQuery(view, offset)}`),
+    genres: (kind: 'movie' | 'series'): Promise<string[]> =>
+        request(`${videoMount}/library/genres?kind=${kind}`),
+    item: (id: number): Promise<LibraryItemDetail> => request(`${videoMount}/library/items/${String(id)}`),
+    seasons: (seriesId: number): Promise<LibrarySeasonCard[]> =>
+        request(`${videoMount}/library/series/${String(seriesId)}/seasons`),
+    episodes: (seasonId: number): Promise<LibraryEpisodeCard[]> =>
+        request(`${videoMount}/library/seasons/${String(seasonId)}/episodes`),
+    search: (query: string): Promise<LibrarySearchResults> =>
+        request(`${videoMount}/library/search?q=${encodeURIComponent(query.trim())}&limit=20`),
+    /** Where this account stopped. Never started reads as position 0, not as a refusal. */
+    readProgress: (id: number): Promise<LibraryProgress> =>
+        request(`${videoMount}/library/items/${String(id)}/progress`),
+    /** Keepalive, as the folder browser's: the save on `pagehide` is cancelled otherwise. */
+    saveProgress: (id: number, place: LibraryPlace): Promise<LibraryProgress> =>
+        send(
+            `${videoMount}/library/items/${String(id)}/progress`,
+            'PUT',
+            {
+                position_s: tenths(place.position_s),
+                duration_s: place.duration_s === null ? null : tenths(place.duration_s),
+                source_id: place.source_id,
+            },
+            true,
+        ),
+    subtitles: (sourceId: number): Promise<VideoSubtitleTrack[]> =>
+        request(`${videoMount}/library/sources/${String(sourceId)}/subtitles`),
+    hlsUrl: (sourceId: number): string =>
+        mediaUrl(`${videoMount}/library/sources/${String(sourceId)}/hls/index.m3u8`),
+    subtitleUrl: (sourceId: number, trackId: string): string =>
+        mediaUrl(
+            `${videoMount}/library/sources/${String(sourceId)}/subtitles/${encodeURIComponent(subtitleKey(trackId))}`,
+        ),
+    /** An artwork path the server answered with, as an address at the size it is drawn. */
+    artworkUrl: (path: string, size: 'grid' | 'detail'): string => mediaUrl(artworkPath(path, size)),
+    /**
+     * The status the manifest answers with right now, or 0 when nothing answered.
+     *
+     * The player says only that playback failed; whether that is the server's 409 for a source
+     * that went away, which has an answer (another source), is asked here.
+     */
+    manifestStatus: async (sourceId: number): Promise<number> => {
+        try {
+            const response = await fetch(
+                url(`${videoMount}/library/sources/${String(sourceId)}/hls/index.m3u8`),
+                { headers: session.token ? { authorization: `Bearer ${session.token}` } : undefined },
+            )
+            return response.status
+        } catch {
+            return 0
+        }
+    },
 }

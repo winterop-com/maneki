@@ -742,7 +742,7 @@ function Watch({ id }: { id: string }) {
  * WITH AUTOPLAY OFF THE CARD STILL STANDS, and waits instead of counting. The offer is worth
  * making either way -- what the setting decides is whether it answers itself.
  */
-function UpNext({
+export function UpNext({
     title,
     countdown,
     onPlay,

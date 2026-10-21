@@ -43,6 +43,20 @@ describe('the navigation', () => {
         ])
     })
 
+    test('offers the Library only to a server that says it has one', () => {
+        // A server from before the library leaves the field out, which must read as no library.
+        const before = server({ video: true })
+        delete before.library
+        expect(entriesFor(before).map((entry) => entry.path)).toEqual(['/video'])
+        expect(entriesFor(server({ video: true, library: false })).map((entry) => entry.path)).toEqual([
+            '/video',
+        ])
+        expect(entriesFor(server({ video: true, library: true })).map((entry) => entry.path)).toEqual([
+            '/video',
+            '/library',
+        ])
+    })
+
     test('drops a section left with no entries rather than drawing its heading', () => {
         const sections = sectionsFor(server({ audio: true }))
         expect(sections.map((section) => section.id)).toEqual(['listen'])

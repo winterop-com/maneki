@@ -8,6 +8,11 @@ export interface Capabilities {
     youtube: boolean
     radio: boolean
     books: boolean
+    /**
+     * Whether `[[library.folders]]` names at least one folder. Absent on servers from before the
+     * movie and series library, which is read as false: no Library entry on a server without one.
+     */
+    library?: boolean
     auth_required: boolean
     endpoints: {
         audio_subsonic: string | null
@@ -252,4 +257,156 @@ export interface VideoStatsFrame {
     seg_len: number
     budget: TranscodeBudget
     sessions: VideoSessionStats[]
+}
+
+/**
+ * The movie and series library: `/video/api/library/*`.
+ *
+ * Ids are integers and times are Unix seconds, unlike the folder browser's path ids. Artwork is a
+ * path under the server root, or null; `api.library.artworkUrl` makes it an address.
+ */
+export type LibraryKind = 'movie' | 'series' | 'season' | 'episode'
+export type LibrarySourceState = 'connected' | 'missing' | 'offline'
+export type LibraryMatchState = 'unmatched' | 'matched' | 'nfo' | 'manual'
+
+/** Where this account stopped in one movie or episode. Position 0 when never started. */
+export interface LibraryProgress {
+    position_s: number
+    duration_s: number | null
+    finished: boolean
+    updated_at: number
+}
+
+/** A movie or a series, as a grid or a row draws one. */
+export interface LibraryItemCard {
+    id: number
+    kind: 'movie' | 'series'
+    title: string
+    year: number | null
+    poster_url: string | null
+    connected: boolean
+    added_at: number
+    /** Movies only. */
+    progress: LibraryProgress | null
+    /** Series only. */
+    episode_count?: number
+    unwatched_count?: number
+}
+
+export interface LibrarySeasonCard {
+    id: number
+    series_id: number
+    season_no: number
+    title: string
+    poster_url: string | null
+    episode_count: number
+    connected_count: number
+    watched_count: number
+}
+
+export interface LibraryEpisodeCard {
+    id: number
+    series_id: number
+    series_title: string
+    season_id: number
+    season_no: number
+    episode_no: number
+    title: string
+    still_url: string | null
+    air_date: string | null
+    runtime_s: number | null
+    connected: boolean
+    progress: LibraryProgress | null
+}
+
+/** One file an item can be played from. Display names only: no disk path ever reaches here. */
+export interface LibrarySourceView {
+    id: number
+    state: LibrarySourceState
+    is_default: boolean
+    folder_name: string
+    file_name: string
+    width: number | null
+    height: number | null
+    video_codec: string | null
+    audio_codecs: string[]
+    bitrate: number | null
+    size: number
+    duration_s: number | null
+}
+
+export interface LibraryCredit {
+    person: string
+    role: 'cast' | 'director' | 'writer'
+    character: string | null
+    profile_url: string | null
+}
+
+export interface LibraryItemDetail {
+    id: number
+    kind: LibraryKind
+    title: string
+    original_title: string | null
+    year: number | null
+    overview: string | null
+    genres: string[]
+    rating: number | null
+    runtime_s: number | null
+    poster_url: string | null
+    backdrop_url: string | null
+    still_url: string | null
+    tmdb_id: number | null
+    tvdb_id: number | null
+    imdb_id: string | null
+    match_state: LibraryMatchState
+    connected: boolean
+    added_at: number
+    progress: LibraryProgress | null
+    credits: LibraryCredit[]
+    /** Movie and episode only, the default first. */
+    sources: LibrarySourceView[]
+    /** Null when nothing is connected. */
+    default_source_id: number | null
+    series: { id: number; title: string } | null
+    season: { id: number; season_no: number } | null
+    season_no: number | null
+    episode_no: number | null
+    air_date: string | null
+    /** Episode only. */
+    next_episode: LibraryEpisodeCard | null
+}
+
+export interface LibraryPage<T> {
+    items: T[]
+    total: number
+    offset: number
+    limit: number
+}
+
+export interface LibraryScanStatus {
+    running: boolean
+    phase: 'idle' | 'walking' | 'probing' | 'matching' | 'artwork'
+    done: number
+    total: number
+    started_at: number | null
+    finished_at: number | null
+}
+
+export interface LibraryStatus {
+    scan: LibraryScanStatus
+    keys: { tmdb: boolean; tvdb: boolean }
+    folders: { online: number; offline: number }
+}
+
+/** Continue watching mixes both kinds; an episode is the one carrying `episode_no`. */
+export interface LibraryHome {
+    continue_watching: (LibraryItemCard | LibraryEpisodeCard)[]
+    recent_movies: LibraryItemCard[]
+    recent_episodes: LibraryEpisodeCard[]
+}
+
+export interface LibrarySearchResults {
+    movies: LibraryItemCard[]
+    series: LibraryItemCard[]
+    episodes: LibraryEpisodeCard[]
 }
