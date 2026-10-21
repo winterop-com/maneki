@@ -54,6 +54,7 @@ dependencies = [
   "python-multipart>=0.0.27",
   "structlog>=25.5.0",
   "yt-dlp>=2026.6.9",
+  "guessit>=4.4.0",
 ]
 
 [project.urls]
@@ -151,7 +152,7 @@ module = "tests.*"
 disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
-module = ["mutagen.*", "yt_dlp.*"]
+module = ["mutagen.*", "yt_dlp.*", "guessit.*"]
 ignore_missing_imports = true
 
 [tool.pyright]
