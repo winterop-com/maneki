@@ -26,6 +26,8 @@ from pydantic import BaseModel, Field, field_validator
 
 if TYPE_CHECKING:
     from maneki.audio.serve.users import UserRegistry
+    from maneki.video.library.db import LibraryDB
+    from maneki.video.library.job import LibraryJob
     from maneki.video.serve.progress import VideoProgressStore
     from maneki.video.serve.subscriptions import SubscriptionStore
 
@@ -162,6 +164,8 @@ def create_app(
     no_cover_images: bool = False,
     users: UserRegistry | None = None,
     hls_cache_bytes: int | None = None,
+    library_db: LibraryDB | None = None,
+    library_job: LibraryJob | None = None,
 ) -> FastAPI:
     """Build the FastAPI app rooted at the given library directory.
 
@@ -180,6 +184,9 @@ def create_app(
             audio-only embedders) makes those endpoints return 503.
         hls_cache_bytes: cap on the transcode cache; the least recently
             used segments are evicted past it. None means no cap.
+        library_db: the movie and series library index. Given together with
+            `library_job`, the library API is served under `/api/library`.
+        library_job: the library's background indexing job (scan status, rescan).
     """
     app = FastAPI(title="maneki-video", version=__version__)
     # One structured access-log line per /video/* request — same shape
@@ -264,6 +271,8 @@ def create_app(
             "audio": False,
             "video": len(videos) > 0,
             "video_count": len(videos),
+            # The movie and series library API under /api/library (folders configured).
+            "library": library_db is not None and library_job is not None,
         }
 
     @app.get("/api/videos")
@@ -604,34 +613,7 @@ def create_app(
         speaking viewer expects.
         """
         entry = _find(app, video_id, root)
-        video_path = Path(entry.path)
-        tracks: list[dict[str, object]] = []
-        for s in discover_sidecars(video_path):
-            tracks.append(
-                {
-                    "track_id": f"sidecar:{s.language}",
-                    "kind": "sidecar",
-                    "lang": s.language,
-                    "label": _track_label(s.language, None),
-                    "format": s.fmt,
-                    "default": False,
-                    "url": f"/api/videos/{video_id}/subtitles/{s.language}",
-                }
-            )
-        for e in probe_embedded_subtitles(video_path):
-            tracks.append(
-                {
-                    "track_id": f"embed:{e.stream_index}",
-                    "kind": "embedded",
-                    "lang": e.language,
-                    "label": _track_label(e.language, e.title) + (" (forced)" if e.forced else ""),
-                    "format": e.codec_name,
-                    "default": False,
-                    "url": f"/api/videos/{video_id}/subtitles/embed-{e.stream_index}",
-                }
-            )
-        _apply_default_priority(tracks)
-        return tracks
+        return subtitle_tracks(Path(entry.path), f"/api/videos/{video_id}/subtitles")
 
     @app.get("/api/videos/{video_id}/subtitles/{key}")
     async def stream_subtitle(video_id: str, key: str) -> Response:
@@ -643,29 +625,7 @@ def create_app(
         under `<root>/.maneki/subs/<id>/embed-<N>.vtt`.
         """
         entry = _find(app, video_id, root)
-        video_path = Path(entry.path)
-        if key.startswith("embed-"):
-            try:
-                idx = int(key[len("embed-") :])
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail="invalid embed key") from exc
-            # Make sure the index actually corresponds to a probed track
-            # so we don't trigger ffmpeg on bogus input.
-            probed = probe_embedded_subtitles(video_path)
-            if not any(p.stream_index == idx for p in probed):
-                raise HTTPException(status_code=404, detail=f"no embedded subtitle at index {idx}")
-            try:
-                path = await subtitle_cache.ensure(video_id, video_path, idx)
-            except RuntimeError as exc:
-                raise HTTPException(status_code=503, detail=str(exc)) from exc
-            return FileResponse(path, media_type="text/vtt; charset=utf-8")
-        # Sidecar path
-        sidecars = discover_sidecars(video_path)
-        match = _pick_sidecar(sidecars, key)
-        if match is None:
-            raise HTTPException(status_code=404, detail=f"no subtitle for lang {key!r}")
-        body = to_webvtt(match.path)
-        return Response(content=body, media_type="text/vtt; charset=utf-8")
+        return await subtitle_file(subtitle_cache, video_id, Path(entry.path), key)
 
     @app.get("/api/videos/{video_id}/hls/{filename}")
     async def hls_file(video_id: str, filename: str, request: Request) -> Response:
@@ -1026,6 +986,27 @@ def create_app(
                 detail="YouTube refused this stream at this quality; try another quality.",
             ) from exc
 
+    if library_db is not None and library_job is not None:
+        from maneki.video.library.api import build_library_router
+
+        app.state.library_db = library_db
+        app.state.library_job = library_job
+        app.include_router(
+            build_library_router(
+                db=library_db,
+                job=library_job,
+                hls_manager=hls_manager,
+                hls_response=_hls_response,
+                media_token_query=_media_token_query,
+                subtitle_cache=subtitle_cache,
+                subtitle_tracks=subtitle_tracks,
+                subtitle_file=subtitle_file,
+                is_admin=_is_admin,
+                current_user=_current_username,
+            ),
+            prefix="/api/library",
+        )
+
     return app
 
 
@@ -1060,6 +1041,70 @@ def _pick_sidecar(sidecars: list[SubtitleSidecar], lang: str) -> SubtitleSidecar
         if s.language == lang:
             return s
     return None
+
+
+def subtitle_tracks(video_path: Path, url_base: str) -> list[dict[str, object]]:
+    """Sidecar + embedded text subtitle tracks of `video_path`, each one's URL under `url_base`.
+
+    Shared by the folder browser's and the library's subtitle listings; the
+    `default` priority is applied (see `_apply_default_priority`).
+    """
+    tracks: list[dict[str, object]] = []
+    for s in discover_sidecars(video_path):
+        tracks.append(
+            {
+                "track_id": f"sidecar:{s.language}",
+                "kind": "sidecar",
+                "lang": s.language,
+                "label": _track_label(s.language, None),
+                "format": s.fmt,
+                "default": False,
+                "url": f"{url_base}/{s.language}",
+            }
+        )
+    for e in probe_embedded_subtitles(video_path):
+        tracks.append(
+            {
+                "track_id": f"embed:{e.stream_index}",
+                "kind": "embedded",
+                "lang": e.language,
+                "label": _track_label(e.language, e.title) + (" (forced)" if e.forced else ""),
+                "format": e.codec_name,
+                "default": False,
+                "url": f"{url_base}/embed-{e.stream_index}",
+            }
+        )
+    _apply_default_priority(tracks)
+    return tracks
+
+
+async def subtitle_file(cache: SubtitleCache, cache_id: str, video_path: Path, key: str) -> Response:
+    """One subtitle track of `video_path` as WebVTT; `key` is a sidecar language or `embed-<index>`.
+
+    Embedded streams are extracted once into `cache` under `cache_id`.
+    """
+    if key.startswith("embed-"):
+        try:
+            idx = int(key[len("embed-") :])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid embed key") from exc
+        # Make sure the index actually corresponds to a probed track
+        # so we don't trigger ffmpeg on bogus input.
+        probed = probe_embedded_subtitles(video_path)
+        if not any(p.stream_index == idx for p in probed):
+            raise HTTPException(status_code=404, detail=f"no embedded subtitle at index {idx}")
+        try:
+            path = await cache.ensure(cache_id, video_path, idx)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return FileResponse(path, media_type="text/vtt; charset=utf-8")
+    # Sidecar path
+    sidecars = discover_sidecars(video_path)
+    match = _pick_sidecar(sidecars, key)
+    if match is None:
+        raise HTTPException(status_code=404, detail=f"no subtitle for lang {key!r}")
+    body = to_webvtt(match.path)
+    return Response(content=body, media_type="text/vtt; charset=utf-8")
 
 
 # Short ISO-639 -> readable name map for the SPA's subtitle picker. Not

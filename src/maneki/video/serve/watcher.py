@@ -53,15 +53,18 @@ class VideoLibraryWatcher:
         *,
         debounce_s: float = DEFAULT_DEBOUNCE_S,
         observer: Any = None,
+        event_filter: list[type[FileSystemEvent]] | None = None,
     ) -> None:
         """Watch `root` for changes and ask for a rescan, debounced.
 
         `observer` is a watchdog Observer to schedule on instead of owning one; see
         `maneki.audio.serve.watcher.LibraryWatcher` for why one observer serves every library.
+        `event_filter` limits the event types delivered (watchdog's `schedule` filter); None is all.
         """
         self._root = root
         self._rescan = rescan
         self._debounce_s = debounce_s
+        self._event_filter = event_filter
         self._observer: Any = observer  # watchdog's Observer is a factory; runtime type
         self._owns_observer = observer is None
         self._scheduled = False
@@ -80,7 +83,7 @@ class VideoLibraryWatcher:
         handler = _Handler(self._on_event, root=self._root)
         if self._owns_observer:
             self._observer = Observer()
-        self._observer.schedule(handler, str(self._root), recursive=True)
+        self._observer.schedule(handler, str(self._root), recursive=True, event_filter=self._event_filter)
         self._scheduled = True
         if self._owns_observer:
             self._observer.start()

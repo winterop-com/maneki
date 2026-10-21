@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from maneki.audio.serve.config import ServeConfig
     from maneki.audio.serve.users import UserRegistry
     from maneki.books.library import BooksIndex
+    from maneki.video.library.db import LibraryDB
+    from maneki.video.library.job import LibraryJob
 
 _log = logging.getLogger(__name__)
 
@@ -182,6 +184,10 @@ def create_combined_app(
     from maneki.settings import get_settings
 
     users = UserRegistry.from_settings(root) if get_settings().users else UserRegistry.single_user(root, cfg)
+    # The movie and series library: on when `[[library.folders]]` is configured and its DB opens.
+    # It lives in the video app, which is then mounted even without video under the root.
+    library_db, library_job = _open_library()
+    library_present = library_db is not None
 
     # Lifespan: orphan-cleanup pass on startup, no eager prewarm.
     #
@@ -300,10 +306,14 @@ def create_combined_app(
             )
             video_sub.state.video_cache = videos
             live_ids = {v.id for v in videos}
+            # Library playback shares the HLS and subtitle caches under `lib-...` keys
+            # (see `video.library.api.library_session_key`), which no root scan lists; a
+            # session being watched keeps its files.
+            library_ids = {key for key in video_sub.state.hls_manager.sessions if key.startswith("lib-")}
             video_sub.state.poster_manager.clean_orphans(live_ids)
-            video_sub.state.hls_manager.clean_orphans(live_ids)
+            video_sub.state.hls_manager.clean_orphans(live_ids | library_ids)
             await asyncio.to_thread(video_sub.state.hls_manager.trim)
-            video_sub.state.subtitle_cache.clean_orphans(live_ids)
+            video_sub.state.subtitle_cache.clean_orphans(live_ids | library_ids)
 
             if do_prewarm_cache:
                 _log.info(
@@ -372,6 +382,8 @@ def create_combined_app(
             watcher = VideoLibraryWatcher(video_sub.state.library_root, _rescan_callback, observer=observer)
             watcher.start(asyncio.get_running_loop())
 
+        if library_job is not None:
+            await library_job.start()
         startup_task = asyncio.create_task(_background_startup())
         try:
             yield
@@ -380,6 +392,12 @@ def create_combined_app(
                 startup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await startup_task
+            if library_job is not None:
+                with contextlib.suppress(Exception):
+                    await library_job.stop()
+            if library_db is not None:
+                with contextlib.suppress(Exception):
+                    library_db.close()
             if watcher is not None:
                 with contextlib.suppress(Exception):
                     watcher.stop()
@@ -445,6 +463,7 @@ def create_combined_app(
             "youtube": youtube_present,
             "radio": radio_present,
             "books": books_present,
+            "library": library_present,
             "auth_required": enable_auth,
             "endpoints": {
                 # Mounted whenever local audio OR radio is on, so the Subsonic
@@ -505,7 +524,7 @@ def create_combined_app(
             books=books_index,
         )
 
-    if video_present or youtube_present:
+    if video_present or youtube_present or library_present:
         # Mounted even with no local video so the YouTube endpoints exist; the
         # local-library scan/prewarm/watcher in the lifespan stays gated on
         # `video_present`, so an audio-only library pays no scan cost.
@@ -518,6 +537,8 @@ def create_combined_app(
             no_cover_images=no_cover_images,
             users=users,
             hls_cache_bytes=int(cache_gb * 1e9) or None,
+            library_db=library_db,
+            library_job=library_job,
         )
 
     if books_index is not None:
@@ -577,6 +598,11 @@ _MEDIA_TOKEN_PATHS: tuple[re.Pattern[str], ...] = (
     # <track src>: one subtitle track as WebVTT. The listing above it
     # (/subtitles, no key) is JSON and stays on the header.
     re.compile(r"^/video/api/videos/[^/]+/subtitles/[^/]+$"),
+    # The movie and series library: its artwork <img src>, a source's HLS manifest and
+    # segments, and one subtitle track of a source.
+    re.compile(r"^/video/api/library/artwork/[^/]+$"),
+    re.compile(r"^/video/api/library/sources/[^/]+/hls/[^/]+$"),
+    re.compile(r"^/video/api/library/sources/[^/]+/subtitles/[^/]+$"),
     # The stats EventSource, which cannot set a header either.
     re.compile(r"^/video/api/stats/stream$"),
     # <img src> for a book's cover and <audio src> for its files.
@@ -767,6 +793,8 @@ def _mount_video(
     no_cover_images: bool,
     users: UserRegistry,
     hls_cache_bytes: int | None = None,
+    library_db: LibraryDB | None = None,
+    library_job: LibraryJob | None = None,
 ) -> None:
     """Mount the video app under /video.
 
@@ -774,6 +802,7 @@ def _mount_video(
     count. None = use the budget's default (cpu_count // 2, capped 4).
     `users` is the shared account registry, passed through so the video
     app's YouTube endpoints can scope subscriptions per user.
+    `library_db` / `library_job` turn on the library API (`/video/api/library`).
     """
     from maneki.video.serve import create_app as create_video_app
     from maneki.video.serve.transcode_budget import TranscodeBudget
@@ -785,8 +814,36 @@ def _mount_video(
         no_cover_images=no_cover_images,
         users=users,
         hls_cache_bytes=hls_cache_bytes,
+        library_db=library_db,
+        library_job=library_job,
     )
     combined.mount("/video", video_app)
+
+
+def _open_library() -> tuple[LibraryDB | None, LibraryJob | None]:
+    """The library DB and its indexing job when `[[library.folders]]` is set, else (None, None).
+
+    A DB that cannot be opened (newer schema, unwritable data dir) is logged and
+    leaves the library off rather than stopping the server.
+    """
+    import sqlite3
+
+    from maneki.settings import get_settings
+
+    settings = get_settings().library
+    if not settings.folders:
+        return None, None
+    from maneki.video.library.config import library_db_path
+    from maneki.video.library.db import LibraryDB, LibraryDBError
+    from maneki.video.library.job import LibraryJob
+
+    path = library_db_path(settings)
+    try:
+        db = LibraryDB(path)
+    except (LibraryDBError, sqlite3.Error, OSError):
+        _log.exception("library: cannot open %s; the library is off", path)
+        return None, None
+    return db, LibraryJob(db, settings, settings_provider=lambda: get_settings().library)
 
 
 class _SPAStaticFiles(StaticFiles):
