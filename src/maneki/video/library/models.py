@@ -8,11 +8,15 @@ turns them into its own response shapes. The listing results (`ItemCardRow`,
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+# (phase, done, total): how the scanner and the matcher report as they go. The
+# phases are those of the job's `ScanStatus` (`walking`, `probing`, `matching`, `artwork`).
+type Progress = Callable[[str, int, int], None]
 
 
 class ItemKind(StrEnum):

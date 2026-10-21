@@ -56,6 +56,7 @@ from maneki.video.library.models import (
     ItemUpdate,
     LibraryFolder,
     MatchState,
+    Progress,
     SourceState,
 )
 from maneki.video.library.parse import normalize_title, parse_episode, parse_movie, season_from_dir
@@ -75,7 +76,6 @@ from maneki.video.library.providers.tvdb import TvdbClient
 
 log = logging.getLogger(__name__)
 
-type Progress = Callable[[str, int, int], None]
 type ArtField = Literal["poster", "backdrop", "still"]
 
 # A title that found no acceptable candidate is searched again after a week.

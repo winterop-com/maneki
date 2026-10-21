@@ -51,6 +51,7 @@ from maneki.video.library.models import (
     ItemUpdate,
     LibraryFolder,
     MatchState,
+    Progress,
     Source,
     SourceProbe,
     SourceState,
@@ -70,8 +71,6 @@ from maneki.video.serve.subtitles import TEXT_SUBTITLE_CODECS, discover_sidecars
 
 log = logging.getLogger(__name__)
 
-# (phase, done, total) with the phases of the API's `ScanStatus`.
-Progress = Callable[[str, int, int], None]
 
 # Mount root checked for removable volumes: a folder under `/Volumes/<name>`
 # is only online while `/Volumes/<name>` is a mount point, so the empty
@@ -331,16 +330,12 @@ class _Scan:
 
     def guarded(self, rel_path: str, step: Callable[[], object]) -> bool:
         """Run one file's writes in a savepoint of the batch; a failure is an error entry and leaves nothing."""
-        conn = self.db._conn
-        conn.execute("SAVEPOINT scan_file")
         try:
-            step()
+            with self.db.savepoint("scan_file"):
+                step()
         except (sqlite3.Error, OSError, ValueError, LibraryDBError) as exc:
-            conn.execute("ROLLBACK TO scan_file")
-            conn.execute("RELEASE scan_file")
             self.errors.append(f"{rel_path}: {exc}")
             return False
-        conn.execute("RELEASE scan_file")
         return True
 
     def link_items(self, file: _DiskFile, source: Source) -> None:
@@ -351,7 +346,7 @@ class _Scan:
     # unchanged files ------------------------------------------------------
 
     def keep(self, batch: Sequence[tuple[_DiskFile, Source]]) -> None:
-        with self.db._tx():
+        with self.db.transaction():
             self.db.mark_sources_seen([src.id for _, src in batch])
             for file, src in batch:
                 self.link_items(file, src)
@@ -378,7 +373,7 @@ class _Scan:
             if probe is None and self.has_ffprobe:
                 self.errors.append(f"ffprobe could not read {work.file.rel_path}; indexed without stream info")
             work.probe = probe or SourceProbe()
-        with self.db._tx():
+        with self.db.transaction():
             for work in hashed:
                 self._apply(work)
         for _ in batch:

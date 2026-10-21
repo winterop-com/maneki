@@ -636,7 +636,7 @@ def test_deleting_items_drops_their_search_rows(db: LibraryDB, series_folder: Li
 
 def test_movies_page_over_5k_items_uses_indexes(db: LibraryDB) -> None:
     folder = db.upsert_folder("/m", FolderType.MOVIES)
-    with db._tx():
+    with db.transaction():
         for n in range(5000):
             movie, _ = db.get_or_create_movie(title=f"Movie {n:05d}", year=1950 + n % 70, fallback_key=f"m{n}")
             db.link_source(movie.id, _source(db, folder, f"m{n}.mkv").id)

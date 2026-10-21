@@ -616,7 +616,7 @@ def test_capabilities_without_library_folders(tmp_path: Path) -> None:
 def test_movies_page_over_5k_items_answers_well_under_100ms(tmp_path: Path) -> None:
     db = LibraryDB(tmp_path / "big" / "library.db")
     folder = db.upsert_folder(tmp_path / "m", FolderType.MOVIES)
-    with db._tx():
+    with db.transaction():
         for n in range(5000):
             movie, _ = db.get_or_create_movie(title=f"Movie {n:05d}", year=1950 + n % 70, fallback_key=f"m{n}")
             source = db.insert_source(folder.id, f"m{n}.mkv", size=1, mtime=1.0, fingerprint=f"1:{n}")

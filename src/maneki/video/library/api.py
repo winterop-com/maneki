@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path, PurePath
 from typing import Any, Literal, Protocol
@@ -430,21 +429,6 @@ def library_session_key(source: Source) -> str:
     return f"lib-{source.id}-{digest}"
 
 
-def mark_source_missing(db: LibraryDB, source_id: int, *, now: float | None = None) -> None:
-    """Mark one source `missing` (its file is gone) and refresh `connected` on its items.
-
-    `LibraryDB` has no single-source state write yet (see the stage 4 report); this
-    joins its transaction the way its own writers do.
-    """
-    with db._tx() as conn:
-        conn.execute(
-            "UPDATE source SET state = 'missing', missing_since = COALESCE(missing_since, ?) "
-            "WHERE id = ? AND state != 'missing'",
-            (time.time() if now is None else now, source_id),
-        )
-        db.refresh_connected([item.id for item in db.source_items(source_id)])
-
-
 def _stat(file: Path, folder: Path) -> tuple[bool, bool]:
     """(file is there, folder is there): one stat each, run off the event loop."""
     if file.is_file():
@@ -665,7 +649,7 @@ def build_library_router(
             # The folder still there means the file went; a vanished folder is the mount
             # poller's to flip offline, never `missing`.
             if folder_there:
-                await asyncio.to_thread(mark_source_missing, db, source_id)
+                await asyncio.to_thread(db.mark_source_missing, source_id)
             hls_manager.drop(library_session_key(source))
             raise HTTPException(status_code=409, detail=_NOT_CONNECTED)
         return source, path

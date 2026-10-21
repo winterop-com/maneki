@@ -399,8 +399,12 @@ class LibraryDB:
     # -- plumbing -------------------------------------------------------------
 
     @contextmanager
-    def _tx(self) -> Generator[sqlite3.Connection]:
-        """A write transaction; joins the caller's when one is already open on this thread."""
+    def transaction(self) -> Generator[sqlite3.Connection]:
+        """A write transaction (`BEGIN IMMEDIATE`); joins the caller's when one is already open on this thread.
+
+        Callers batch many repository writes into one commit with it; only the
+        outermost block commits, and an exception out of it rolls everything back.
+        """
         with self._lock:
             if self._conn.in_transaction:
                 yield self._conn
@@ -414,12 +418,25 @@ class LibraryDB:
             self._conn.execute("COMMIT")
 
     @contextmanager
+    def savepoint(self, name: str = "sp") -> Generator[None]:
+        """A savepoint inside the current (or a new) transaction: an exception rolls back only this block."""
+        with self.transaction() as conn:
+            conn.execute(f"SAVEPOINT {name}")
+            try:
+                yield
+            except BaseException:
+                conn.execute(f"ROLLBACK TO {name}")
+                conn.execute(f"RELEASE {name}")
+                raise
+            conn.execute(f"RELEASE {name}")
+
+    @contextmanager
     def _read(self) -> Generator[sqlite3.Connection]:
         with self._lock:
             yield self._conn
 
     def _migrate(self) -> None:
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute(_META_TABLE)
             row = conn.execute("SELECT value FROM meta WHERE key = ?", (_SCHEMA_VERSION_KEY,)).fetchone()
             if row is None:
@@ -462,14 +479,14 @@ class LibraryDB:
 
     def set_meta(self, key: str, value: str) -> None:
         """Store a `meta` value."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             self._set_meta(conn, key, value)
 
     # -- folders --------------------------------------------------------------
 
     def upsert_folder(self, path: str | Path, type: FolderType) -> LibraryFolder:
         """Add a folder, or change the type of the folder already at `path`."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 "INSERT INTO folder(path, type) VALUES (?, ?) "
                 "ON CONFLICT(path) DO UPDATE SET type = excluded.type RETURNING *",
@@ -497,7 +514,7 @@ class LibraryDB:
 
     def set_folder_online(self, folder_id: int, online: bool, *, now: float | None = None) -> None:
         """Flip the folder's online flag (stamping `last_online_at` when online); sources are untouched."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             if online:
                 conn.execute("UPDATE folder SET online = 1, last_online_at = ? WHERE id = ?", (_now(now), folder_id))
             else:
@@ -505,12 +522,12 @@ class LibraryDB:
 
     def set_folder_scanned(self, folder_id: int, *, now: float | None = None) -> None:
         """Stamp `last_scan_at` after a completed scan of the folder."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("UPDATE folder SET last_scan_at = ? WHERE id = ?", (_now(now), folder_id))
 
     def remove_folder(self, folder_id: int) -> int:
         """Delete the folder, its sources, and the items left without any source. Returns items deleted."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             affected = self._items_of_folder(conn, folder_id)
             conn.execute("DELETE FROM folder WHERE id = ?", (folder_id,))
             deleted = self.delete_sourceless_items(affected)
@@ -576,7 +593,7 @@ class LibraryDB:
         """Record a newly seen file as a connected source."""
         p = probe or SourceProbe()
         ts = _now(now)
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 """
                 INSERT INTO source(folder_id, rel_path, size, mtime, fingerprint, state, duration_s, width, height,
@@ -606,7 +623,7 @@ class LibraryDB:
         self, source_id: int, *, size: int, mtime: float, fingerprint: str, probe: SourceProbe
     ) -> Source:
         """Replace size, mtime, fingerprint and probe fields after the file changed on disk."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 """
                 UPDATE source SET size = ?, mtime = ?, fingerprint = ?, duration_s = ?, width = ?, height = ?,
@@ -636,7 +653,7 @@ class LibraryDB:
     ) -> Source:
         """Point a source at the path its file was found under again (moved, renamed, remounted); reconnects it."""
         ts = _now(now)
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 """
                 UPDATE source SET folder_id = ?, rel_path = ?, size = ?, mtime = ?, state = 'connected',
@@ -653,7 +670,7 @@ class LibraryDB:
     def mark_sources_seen(self, source_ids: Iterable[int], *, now: float | None = None) -> None:
         """Stamp sources as seen in this scan: connected, `last_seen_at = now`, no `missing_since`."""
         ids = _ids_json(source_ids)
-        with self._tx() as conn:
+        with self.transaction() as conn:
             reconnected = [
                 r["id"]
                 for r in conn.execute(
@@ -682,7 +699,7 @@ class LibraryDB:
         `missing` stamps `missing_since` where it was empty; any other state clears it.
         """
         states = [s.value for s in (from_states or list(SourceState))]
-        with self._tx() as conn:
+        with self.transaction() as conn:
             cur = conn.execute(
                 """
                 UPDATE source SET state = :state,
@@ -697,7 +714,7 @@ class LibraryDB:
 
     def mark_unseen_missing(self, folder_id: int, *, seen_since: float, now: float | None = None) -> int:
         """After a scan of an online folder: sources not seen since `seen_since` become missing. Returns count."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             changed = [
                 r["id"]
                 for r in conn.execute(
@@ -709,9 +726,24 @@ class LibraryDB:
             self.refresh_connected(self._items_of_sources(conn, changed))
         return len(changed)
 
+    def mark_source_missing(self, source_id: int, *, now: float | None = None) -> bool:
+        """One source's file is gone (found on play): `missing`, `missing_since` stamped, items' `connected` refreshed.
+
+        Returns False when the source was already missing or does not exist.
+        """
+        with self.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE source SET state = 'missing', missing_since = COALESCE(missing_since, ?) "
+                "WHERE id = ? AND state != 'missing'",
+                (_now(now), source_id),
+            )
+            if cur.rowcount:
+                self.refresh_connected(self._items_of_sources(conn, [source_id]))
+        return cur.rowcount > 0
+
     def delete_source(self, source_id: int) -> None:
         """Forget one source and its links; its items stay (see `delete_sourceless_items`)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             affected = self._items_of_sources(conn, [source_id])
             conn.execute("DELETE FROM source WHERE id = ?", (source_id,))
             self.refresh_connected(affected)
@@ -722,7 +754,7 @@ class LibraryDB:
         Offline sources are kept: their volume may come back. `dry_run` counts
         the same deletes and rolls them back.
         """
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("SAVEPOINT remove_missing")
             try:
                 ids = [r["id"] for r in conn.execute("SELECT id FROM source WHERE state = 'missing'")]
@@ -795,7 +827,7 @@ class LibraryDB:
     ) -> tuple[Item, bool]:
         movie = kind is ItemKind.MOVIE
         id_column = "tmdb_id" if movie else "tvdb_id"
-        with self._tx() as conn:
+        with self.transaction() as conn:
             found = self.find_item(
                 kind,
                 tmdb_id=provider_id if movie else None,
@@ -878,7 +910,7 @@ class LibraryDB:
         self, series_id: int, season_no: int, *, title: str | None = None, now: float | None = None
     ) -> tuple[Item, bool]:
         """Season `season_no` of the series, created when new ("Specials" for 0). Returns (item, created)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 "SELECT * FROM item WHERE kind = 'season' AND parent_id = ? AND season_no = ?", (series_id, season_no)
             ).fetchone()
@@ -906,7 +938,7 @@ class LibraryDB:
         now: float | None = None,
     ) -> tuple[Item, bool]:
         """Episode `episode_no` of the season, created when new. Returns (item, created)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             season = conn.execute("SELECT * FROM item WHERE id = ? AND kind = 'season'", (season_id,)).fetchone()
             if season is None:
                 raise LibraryDBError(f"no season {season_id}")
@@ -942,7 +974,7 @@ class LibraryDB:
             fields["match_state"] = fields["match_state"].value
         fields["updated_at"] = _now(now)
         assignments = ", ".join(f"{k} = :{k}" for k in fields)
-        with self._tx() as conn:
+        with self.transaction() as conn:
             row = conn.execute(
                 f"UPDATE item SET {assignments} WHERE id = :item_id RETURNING *", {**fields, "item_id": item_id}
             ).fetchone()
@@ -957,13 +989,13 @@ class LibraryDB:
 
     def link_source(self, item_id: int, source_id: int) -> None:
         """Link a source to an item (a multi-episode file links to each episode)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("INSERT OR IGNORE INTO item_source(item_id, source_id) VALUES (?, ?)", (item_id, source_id))
             self.refresh_connected([item_id])
 
     def unlink_source(self, item_id: int, source_id: int) -> None:
         """Remove the link between a source and an item; both rows stay."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("DELETE FROM item_source WHERE item_id = ? AND source_id = ?", (item_id, source_id))
             self.refresh_connected([item_id])
 
@@ -1004,7 +1036,7 @@ class LibraryDB:
         """
         if from_id == into_id:
             raise LibraryDBError("cannot merge an item into itself")
-        with self._tx() as conn:
+        with self.transaction() as conn:
             src = self.get_item(from_id)
             dst = self.get_item(into_id)
             if src is None or dst is None:
@@ -1067,7 +1099,7 @@ class LibraryDB:
         """
         given = set(item_ids) if item_ids is not None else None
         scope = "1" if given is None else "id IN (SELECT value FROM json_each(:ids))"
-        with self._tx() as conn:
+        with self.transaction() as conn:
             params: dict[str, Any] = {} if given is None else {"ids": _ids_json(given)}
             rows = conn.execute(
                 f"""
@@ -1132,7 +1164,7 @@ class LibraryDB:
             "WHERE kind = '{kind}' AND {scope}"
         )
         in_ids = "id IN (SELECT value FROM json_each(?))"
-        with self._tx() as conn:
+        with self.transaction() as conn:
             if item_ids is None:
                 conn.execute(leaf_sql.format(scope="1"))
                 conn.execute(parent_sql.format(kind="season", scope="1"))
@@ -1183,7 +1215,7 @@ class LibraryDB:
 
     def replace_credits(self, item_id: int, credits: Iterable[Credit]) -> None:
         """Replace the item's credits (and its search text, which includes the cast)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("DELETE FROM credit WHERE item_id = ?", (item_id,))
             conn.executemany(
                 'INSERT INTO credit(item_id, person, role, "character", ord, profile) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1205,7 +1237,7 @@ class LibraryDB:
 
     def refresh_fts(self, item_id: int) -> None:
         """Rebuild the item's search row from its titles, overview and cast (writers call this already)."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             self._refresh_fts(conn, item_id)
 
     @staticmethod
@@ -1270,7 +1302,7 @@ class LibraryDB:
 
     def set_metadata_attempted(self, item_ids: Iterable[int], at: float | None) -> None:
         """Stamp (or with None clear) when a provider lookup last found nothing for the items."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute(
                 "UPDATE item SET metadata_attempted_at = ? WHERE id IN (SELECT value FROM json_each(?))",
                 (at, _ids_json(item_ids)),
@@ -1278,7 +1310,7 @@ class LibraryDB:
 
     def set_art_checked(self, item_ids: Iterable[int], at: float | None) -> None:
         """Stamp (or with None clear) when the items' local sidecar art was last looked for."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute(
                 "UPDATE item SET art_checked_at = ? WHERE id IN (SELECT value FROM json_each(?))",
                 (at, _ids_json(item_ids)),
@@ -1315,7 +1347,7 @@ class LibraryDB:
 
         Without `duration_s` the last known duration of the item is kept and used.
         """
-        with self._tx() as conn:
+        with self.transaction() as conn:
             if duration_s is None:
                 prev = conn.execute(
                     "SELECT duration_s FROM user_progress WHERE user = ? AND item_id = ?", (user, item_id)
@@ -1345,7 +1377,7 @@ class LibraryDB:
 
     def delete_progress(self, user: str, item_id: int) -> None:
         """Forget the position so the item starts from the beginning."""
-        with self._tx() as conn:
+        with self.transaction() as conn:
             conn.execute("DELETE FROM user_progress WHERE user = ? AND item_id = ?", (user, item_id))
 
     # -- listings for the API -------------------------------------------------
