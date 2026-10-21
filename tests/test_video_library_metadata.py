@@ -306,6 +306,30 @@ def test_without_keys_items_keep_parsed_titles_and_get_local_art_once(
     assert enrich_pending(db, keyless).artwork == 0  # local art is looked for once
 
 
+def test_local_art_in_a_bucketed_library(
+    db: LibraryDB, movies: LibraryFolder, tv: LibraryFolder, tmp_path: Path, providers: FakeProviders
+) -> None:
+    keyless = LibrarySettings(data_dir=tmp_path / "data")
+    shows = Path(tv.path)
+    episode = _add_episode(db, tv, "B/Breaking Bad (2008)/Season 01/Breaking.Bad.S01E01.Pilot.mkv")
+    (shows / "B" / "Breaking Bad (2008)" / "poster.jpg").write_bytes(_png("blue"))
+    loose = _add_episode(db, tv, "B/Bluey.S01E01.mkv")
+    (shows / "B" / "poster.jpg").write_bytes(_png())  # the bucket's, never a show's
+    release = "B/Ballerina 2025 1080p AMZN WEB-DL-BYNDR"
+    item = _add_movie(db, movies, f"{release}/Ballerina 2025 1080p AMZN WEB-DL-BYNDR.mkv")
+    (Path(movies.path) / release / "Ballerina 2025 1080p AMZN WEB-DL-BYNDR.jpg").write_bytes(_png())
+
+    enrich_pending(db, keyless)
+
+    def series_of(episode_item: Item) -> Item:
+        season = _get(db, episode_item.parent_id or 0)
+        return _get(db, season.parent_id or 0)
+
+    assert _art_exists(keyless, series_of(episode).poster)
+    assert series_of(loose).poster is None
+    assert _art_exists(keyless, _get(db, item.id).poster)
+
+
 # -- provider trouble -----------------------------------------------------------
 
 

@@ -520,6 +520,45 @@ def test_folder_of_a_show_with_season_folders_and_absolute_numbers(db: LibraryDB
     assert (specials.season_no, specials.title) == (0, "Specials")
 
 
+def test_bucketed_library_groups_by_show_and_movie_not_by_bucket(db: LibraryDB, tmp_path: Path, calls: Calls) -> None:
+    movies = tmp_path / "MOVIES"
+    tv = tmp_path / "SERIES"
+    bond = movies / "0-9" / "007.James.Bond.Complete.Set.1962-2015.1080p.BluRay.x264-ETRG"
+    _video(bond / "1.Dr. No.1962" / "DR.No.1962.1080p.BluRay.x264.AC3-Ozlem.mp4")
+    _video(bond / "18.GoldenEye.1995" / "GoldenEye.1995.1080p.BluRay.x264.AAC-Ozlem.mp4")
+    _video(movies / "A" / "Anaconda 2025 1080p WEB-DL HEVC x265 5.1 BONE.mkv")
+    _video(movies / "A" / "._Anaconda 2025 1080p WEB-DL HEVC x265 5.1 BONE.mkv")  # AppleDouble
+    venom = movies / "V" / "Venom.The.Last.Dance.2024.1080p.WEB.h264-ETHEL"
+    _video(venom / "Venom.The.Last.Dance.2024.1080p.WEB.h264-ETHEL.mkv")
+    (venom / "Venom.The.Last.Dance.2024.1080p.WEB.h264-ETHEL.mkv.nfo").write_bytes(
+        b"\xdb\xdb GRP \xdb\xdb\r\n[ Imdb URL ] ..... https://www.imdb.com/title/tt16366836/\r\n"
+    )
+    _video(tv / "F" / "Fallout 2024" / "Fallout.2024.S02E03.1080p.x265-ELiTE.mkv")
+    _video(tv / "F" / "Fallout 2024" / "fallout.2024.s02e04.multi.1080p.web.h264-higgsboson.mkv")
+    _video(tv / "F" / "Futurama" / "Season 13" / "Futurama.S13E01.mkv")
+    _write_nfo(tv / "F" / "tvshow.nfo", '<tvshow><title>Bucket</title><uniqueid type="tvdb">1</uniqueid></tvshow>')
+    _video(tv / "A" / "A Knight of the Seven Kingdoms" / "A.Knight.of.the.Seven.Kingdoms.S01E02.1080p.mkv")
+    settings = _settings((movies, FolderType.MOVIES), (tv, FolderType.SERIES))
+
+    reports = scan_all(db, settings)
+
+    assert [r.errors for r in reports] == [[], []]
+    films = {(m.title, m.year): m for m in _items(db, ItemKind.MOVIE)}
+    assert set(films) == {("DR No", 1962), ("GoldenEye", 1995), ("Anaconda", 2025), ("Venom The Last Dance", 2024)}
+    venom_item = films[("Venom The Last Dance", 2024)]
+    assert (venom_item.imdb_id, venom_item.match_state) == ("tt16366836", MatchState.NFO)
+    shows = {s.title: s for s in _items(db, ItemKind.SERIES)}
+    assert set(shows) == {"Fallout 2024", "Futurama", "A Knight of the Seven Kingdoms"}
+    assert all(s.tvdb_id is None for s in shows.values())  # the bucket's tvshow.nfo pins nothing
+    (season,) = db.children(shows["Fallout 2024"].id)
+    assert [e.episode_no for e in db.children(season.id)] == [3, 4]
+
+    calls.hashed.clear()
+    calls.probed.clear()
+    scan_all(db, settings)
+    assert (calls.hashed, calls.probed) == ([], [])
+
+
 def test_probe_source_reads_a_real_clip(tmp_path: Path) -> None:
     if shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None:
         pytest.skip("ffmpeg not on PATH")

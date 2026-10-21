@@ -11,10 +11,12 @@ from maneki.video.library.parse import (
     ParsedEpisode,
     ParsedMovie,
     fallback_key,
+    is_bucket_dir,
     is_extra,
     normalize_title,
     parse_episode,
     parse_movie,
+    series_folder,
 )
 
 MOVIES = PurePosixPath("/media/Movies")
@@ -223,6 +225,9 @@ def test_parsed_model_keys() -> None:
         ("/media/TV/Show/Season 01/Extras/Bloopers.mkv", TV, True),
         ("/media/Movies/Movie (2019)/Movie (2019).mkv", MOVIES, False),
         ("/media/TV/Extras/Season 01/Extras.S01E01.mkv", TV, False),
+        ("/media/TV/E/Extras/Season 01/Extras.S01E01.mkv", TV, False),
+        ("/media/TV/S/Show/Season 01/Extras/Bloopers.mkv", TV, True),
+        ("/media/Movies/0-9/007.Complete.Set/1.Dr. No.1962/Trailers/Teaser.mkv", MOVIES, True),
         ("/media/TV/Other/Season 01/Other.S01E01.mkv", TV, False),
         ("/media/Movies/Sample Size (2020)/Sample Size (2020).mkv", MOVIES, False),
         ("/media/Movies/Free Samples (2012)/Free.Samples.2012.mkv", MOVIES, False),
@@ -243,6 +248,124 @@ def test_odd_names_never_crash() -> None:
         parse_episode(TV / "x" / name, TV)
 
 
+# --- bucketed library (`MOVIES/<A..Z, 0-9>/...`, `SERIES/<A..Z>/<Show>/...`) ---
+
+SERIES = PurePosixPath("/Volumes/media/SERIES")
+BUCKET_MOVIES = PurePosixPath("/Volumes/media/MOVIES")
+BOND = "0-9/007.James.Bond.Complete.Set.1962-2015.1080p.BluRay.x264-ETRG"
+
+
+@pytest.mark.parametrize("name", ["A", "z", "7", "Ø", "#", "_", "0-9", "A-C", "a - f", " B "])
+def test_bucket_dirs(name: str) -> None:
+    assert is_bucket_dir(name)
+
+
+@pytest.mark.parametrize("name", ["", "AB", "24", "A-Team", "9-1-1", "Season 1", "V (2009)", "0-9-A"])
+def test_not_bucket_dirs(name: str) -> None:
+    assert not is_bucket_dir(name)
+
+
+# (path under SERIES, series_title, season, episodes, year)
+BUCKET_EPISODE_CASES: list[tuple[str, str, int | None, list[int], int | None]] = [
+    (
+        "A/A Knight of the Seven Kingdoms/A.Knight.of.the.Seven.Kingdoms.S01E02.1080p.WEB.h264-ETHEL.mkv",
+        "A Knight of the Seven Kingdoms",
+        1,
+        [2],
+        None,
+    ),
+    (
+        "A/Ancient Aliens/Ancient Aliens S22E01 Skulls of the Gods 1080p WEB-DL-RAWR.mkv",
+        "Ancient Aliens",
+        22,
+        [1],
+        None,
+    ),
+    (
+        "R/Robin Hood/Robin.Hood.2025.S01E08.1080p.x265-ELiTE/Robin.Hood.2025.S01E08.1080p.mkv",
+        "Robin Hood",
+        1,
+        [8],
+        None,
+    ),
+    ("B/Breaking Bad (2008)/Season 05/Breaking.Bad.S05E14.mkv", "Breaking Bad", 5, [14], 2008),
+    ("0-9/1883/Season 1/1883.S01E01.mkv", "1883", 1, [1], None),
+    ("S/Show.Name.S01E04.1080p.WEB.mkv", "Show Name", 1, [4], None),
+    ("S/S01E04.mkv", "S01E04", 1, [4], None),
+]
+
+
+@pytest.mark.parametrize(("rel", "series", "season", "episodes", "year"), BUCKET_EPISODE_CASES)
+def test_parse_episode_skips_bucket_folders(
+    rel: str, series: str, season: int | None, episodes: list[int], year: int | None
+) -> None:
+    parsed = parse_episode(SERIES / rel, SERIES)
+    assert parsed is not None
+    assert (parsed.series_title, parsed.season, parsed.episodes, parsed.year) == (series, season, episodes, year)
+
+
+def test_shows_in_one_bucket_never_share_a_series() -> None:
+    names = [
+        "F/Fallout 2024/Fallout.2024.S02E03.1080p.x265-ELiTE.mkv",
+        "F/Fallout 2024/fallout.2024.s02e04.multi.1080p.web.h264-higgsboson.mkv",
+        "F/Futurama/Season 13/Futurama.S13E01.mkv",
+        "F/Frasier.2023.S02E01.mkv",
+    ]
+    keys = [p.series_key() for p in (parse_episode(SERIES / n, SERIES) for n in names) if p is not None]
+    assert keys == ["series:fallout 2024", "series:fallout 2024", "series:futurama", "series:frasier 2023"]
+
+
+def test_parse_episode_without_root_skips_bucket_folders() -> None:
+    parsed = parse_episode(PurePosixPath("/x/S/S01E04.mkv"))
+    assert parsed is not None and parsed.series_title == "S01E04"
+
+
+@pytest.mark.parametrize(
+    ("rel", "expected"),
+    [
+        ("F/Fallout 2024/Fallout.2024.S02E03.mkv", "F/Fallout 2024"),
+        ("B/Breaking Bad/Season 05/Breaking.Bad.S05E14.mkv", "B/Breaking Bad"),
+        ("0-9/24/Season 01/Extras/Bloopers.mkv", "0-9/24"),
+        ("Show/Season 01/Show.S01E01.mkv", "Show"),
+        ("Season 01/S01E01.mkv", ""),
+        ("S/Show.S01E04.mkv", None),
+        ("Show.S01E04.mkv", None),
+        ("A/Season 01/S01E01.mkv", None),
+    ],
+)
+def test_series_folder(rel: str, expected: str | None) -> None:
+    assert series_folder(SERIES / rel, SERIES) == (None if expected is None else SERIES / expected)
+
+
+def test_series_folder_outside_the_library_folder_is_none() -> None:
+    assert series_folder(PurePosixPath("/elsewhere/Show/x.mkv"), SERIES) is None
+
+
+# (path under MOVIES, title, year)
+BUCKET_MOVIE_CASES: list[tuple[str, str, int | None]] = [
+    (f"{BOND}/1.Dr. No.1962/DR.No.1962.1080p.BluRay.x264.AC3-Ozlem.mp4", "DR No", 1962),
+    (f"{BOND}/18.GoldenEye.1995/GoldenEye.1995.1080p.BluRay.x264.AAC-Ozlem.mp4", "GoldenEye", 1995),
+    # A file straight in the box set: its own name wins, never `Complete Set`.
+    (f"{BOND}/Casino.Royale.1080p.BluRay.x264.mkv", "Casino Royale", None),
+    (f"{BOND}/CD1/Casino.Royale.1080p.BluRay.x264.mkv", "Casino Royale", None),
+    ("A/Alien Quadrilogy (1979-1997)/Aliens.1080p.mkv", "Aliens", None),
+    ("A/Anaconda 2025 1080p WEB-DL HEVC x265 5.1 BONE.mkv", "Anaconda", 2025),
+    ("A/movie.mkv", "movie", None),
+    ("H/Heat.1995.1080p.BluRay.x264-GRP/grp-heat-1080p.mkv", "Heat", 1995),
+    ("H/Heat (1995)/title_t00.mkv", "Heat", 1995),
+]
+
+
+@pytest.mark.parametrize(("rel", "title", "year"), BUCKET_MOVIE_CASES)
+def test_parse_movie_skips_bucket_and_collection_folders(rel: str, title: str, year: int | None) -> None:
+    parsed = parse_movie(BUCKET_MOVIES / rel, BUCKET_MOVIES)
+    assert (parsed.title, parsed.year) == (title, year)
+
+
+def test_parse_movie_without_root_never_uses_a_bucket_folder() -> None:
+    assert parse_movie(PurePosixPath("/Volumes/media/MOVIES/A/movie.mkv")).title == "movie"
+
+
 @pytest.mark.skipif("MANEKI_PARSE_SAMPLE" not in os.environ, reason="set MANEKI_PARSE_SAMPLE=movies=DIR,series=DIR")
 def test_print_real_library_sample(capsys: pytest.CaptureFixture[str]) -> None:
     """Checkpoint helper: `MANEKI_PARSE_SAMPLE=movies=/Volumes/media/Movies uv run pytest -s -k real_library`."""
@@ -250,7 +373,7 @@ def test_print_real_library_sample(capsys: pytest.CaptureFixture[str]) -> None:
     for spec in os.environ["MANEKI_PARSE_SAMPLE"].split(","):
         kind, _, folder = spec.partition("=")
         root = Path(folder)
-        files = sorted(p for p in root.rglob("*") if p.suffix.lower() in exts)[:200]
+        files = sorted(p for p in root.rglob("*") if p.suffix.lower() in exts and not p.name.startswith("."))[:200]
         with capsys.disabled():
             for f in files:
                 rel = f.relative_to(root)

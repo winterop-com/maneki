@@ -59,7 +59,7 @@ from maneki.video.library.models import (
     Progress,
     SourceState,
 )
-from maneki.video.library.parse import normalize_title, parse_episode, parse_movie, season_from_dir
+from maneki.video.library.parse import normalize_title, parse_episode, parse_movie, series_folder
 from maneki.video.library.providers import tmdb, tvdb
 from maneki.video.library.providers.models import (
     MatchCandidate,
@@ -213,14 +213,6 @@ class _Paths:
                 if found is not None:
                     return found
         return None
-
-
-def _series_dir(file: Path, root: Path) -> Path:
-    """The series folder of an episode file: the first folder under the root, or the root for `<root>/Season 01/...`."""
-    parts = file.relative_to(root).parts
-    if len(parts) < 2 or season_from_dir(parts[0]) is not None:
-        return root
-    return root / parts[0]
 
 
 # -- artwork ---------------------------------------------------------------------
@@ -468,8 +460,8 @@ class _Enricher:
         still_urls = still_urls or {}
         local = nfo.LocalArt()
         found = self.paths.first_episode(series, connected_only=True)
-        if found is not None:
-            local = nfo.find_local_art(_series_dir(*found), "series")
+        if found is not None and (series_dir := series_folder(*found)) is not None:
+            local = nfo.find_local_art(series_dir, "series")
         jobs = _job(series.id, "poster", local.poster, poster_url) + _job(
             series.id, "backdrop", local.fanart, backdrop_url
         )

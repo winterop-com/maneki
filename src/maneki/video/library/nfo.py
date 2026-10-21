@@ -24,7 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from maneki.video.library.parse import season_from_dir
+from maneki.video.library.parse import is_bucket_dir, season_from_dir, series_folder
 
 log = logging.getLogger(__name__)
 
@@ -151,7 +151,8 @@ def _read(path: Path, kind: NfoKind) -> list[NfoData] | None:
             return None
         ids = _ids_from_urls(text, kind)
         if not ids:
-            _warn_once(path, "neither XML nor a provider URL")
+            # Scene release NFOs (ASCII art, MediaInfo dumps) often name no provider: normal, not a warning.
+            log.debug("library nfo: %s: neither XML nor a provider URL", path)
             return None
         return [NfoData.model_validate(ids)]
     if end < start.start():
@@ -383,9 +384,16 @@ def _list_files(directory: Path) -> dict[str, Path]:
 
 
 def find_movie_nfo(media_path: Path) -> Path | None:
-    """`<name>.nfo` next to the movie, else `movie.nfo` (case-insensitive)."""
+    """`<stem>.nfo`, then `<name>.nfo` (`X.mkv.nfo`) next to the movie, else `movie.nfo` (case-insensitive).
+
+    `movie.nfo` only counts outside a bucket folder (`A`, `0-9`), where it
+    would describe every loose movie of the bucket.
+    """
     files = _list_files(media_path.parent)
-    return files.get(f"{media_path.stem}.nfo".casefold()) or files.get("movie.nfo")
+    found = files.get(f"{media_path.stem}.nfo".casefold()) or files.get(f"{media_path.name}.nfo".casefold())
+    if found is None and not is_bucket_dir(media_path.parent.name):
+        found = files.get("movie.nfo")
+    return found
 
 
 def find_episode_nfo(media_path: Path) -> Path | None:
@@ -394,13 +402,21 @@ def find_episode_nfo(media_path: Path) -> Path | None:
 
 
 def find_tvshow_nfo(media_path: Path, folder_root: Path) -> Path | None:
-    """Nearest `tvshow.nfo` from the episode's folder up to (and including) `folder_root`."""
+    """Nearest `tvshow.nfo` from the episode's folder up to (and including) its series folder.
+
+    The series folder is `parse.series_folder`; a file without one (loose in
+    the library folder or in a bucket folder) only looks in its own folder.
+    Never above `folder_root`.
+    """
+    if not media_path.is_relative_to(folder_root):
+        return None
+    top = series_folder(media_path, folder_root) or media_path.parent
     directory = media_path.parent
     while True:
         found = _list_files(directory).get("tvshow.nfo")
         if found is not None:
             return found
-        if directory == folder_root or directory == directory.parent or not directory.is_relative_to(folder_root):
+        if directory == top or directory == folder_root or directory == directory.parent:
             return None
         directory = directory.parent
 
@@ -422,9 +438,11 @@ def _pick(files: dict[str, Path], bases: list[str]) -> Path | None:
 def find_local_art(media_path: Path, kind: ArtKind, folder_root: Path | None = None) -> LocalArt:
     """Local artwork for a movie file, an episode file or a series folder (case-insensitive).
 
-    - movie (`media_path` = file): `<name>-poster`, then `poster` / `folder`;
-      `<name>-fanart`, then `fanart`; `<name>-thumb`. The generic names only
-      count when the movie has its own folder (not directly in `folder_root`).
+    - movie (`media_path` = file): `<name>-poster`, then `poster` / `folder`,
+      then `<name>` (a release's `X.jpg` beside `X.mkv`); `<name>-fanart`,
+      then `fanart`; `<name>-thumb`. The generic names only count when the
+      movie has its own folder (not directly in `folder_root` or in a bucket
+      folder such as `A` or `0-9`).
     - episode (`media_path` = file): `<name>-thumb`, else `<name>` as thumb.
     - series (`media_path` = series folder): `poster` / `folder`, `fanart`,
       `seasonNN-poster`, `season-specials-poster`, else `poster` / `folder`
@@ -439,11 +457,12 @@ def find_local_art(media_path: Path, kind: ArtKind, folder_root: Path | None = N
     stem = media_path.stem
     if kind == "episode":
         return LocalArt(thumb=_pick(files, [f"{stem}-thumb", stem]))
-    own_folder = folder_root is None or media_path.parent != folder_root
+    parent = media_path.parent
+    own_folder = parent != folder_root and not is_bucket_dir(parent.name)
     generic_poster = ["poster", "folder"] if own_folder else []
     generic_fanart = ["fanart"] if own_folder else []
     return LocalArt(
-        poster=_pick(files, [f"{stem}-poster", *generic_poster]),
+        poster=_pick(files, [f"{stem}-poster", *generic_poster, stem]),
         fanart=_pick(files, [f"{stem}-fanart", *generic_fanart]),
         thumb=_pick(files, [f"{stem}-thumb"]),
     )

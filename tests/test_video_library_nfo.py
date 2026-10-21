@@ -220,6 +220,29 @@ def test_find_movie_nfo_prefers_name_nfo(tmp_path: Path) -> None:
     assert find_movie_nfo(media) == folder / "Heat (1995).NFO"
 
 
+def test_find_movie_nfo_scene_release_sidecar(tmp_path: Path) -> None:
+    folder = tmp_path / "MOVIES" / "V" / "Venom.The.Last.Dance.2024.1080p.WEB.h264-ETHEL"
+    folder.mkdir(parents=True)
+    media = folder / "Venom.The.Last.Dance.2024.1080p.WEB.h264-ETHEL.mkv"
+    media.touch()
+    shutil.copy(FIXTURES / "movie_scene.nfo", folder / f"{media.name}.nfo")
+    found = find_movie_nfo(media)
+    assert found == folder / f"{media.name}.nfo"
+    data = read_movie_nfo(folder / f"{media.name}.nfo")
+    assert data is not None and data.imdb_id == "tt16366836"
+    (folder / f"{media.stem}.nfo").touch()
+    assert find_movie_nfo(media) == folder / f"{media.stem}.nfo"
+
+
+def test_find_movie_nfo_ignores_movie_nfo_in_a_bucket_folder(tmp_path: Path) -> None:
+    bucket = tmp_path / "MOVIES" / "A"
+    media = bucket / "Anaconda 2025 1080p WEB-DL.mkv"
+    bucket.mkdir(parents=True)
+    media.touch()
+    (bucket / "movie.nfo").touch()
+    assert find_movie_nfo(media) is None
+
+
 def test_find_episode_and_tvshow_nfo(tmp_path: Path) -> None:
     root = tmp_path / "TV"
     season = root / "Friends" / "Season 01"
@@ -245,6 +268,22 @@ def test_find_tvshow_nfo_never_leaves_the_library_folder(tmp_path: Path) -> None
     media.parent.mkdir(parents=True)
     media.touch()
     assert find_tvshow_nfo(media, root) is None
+
+
+def test_find_tvshow_nfo_stops_at_the_series_folder_under_a_bucket(tmp_path: Path) -> None:
+    root = tmp_path / "SERIES"
+    show = root / "F" / "Fallout 2024"
+    media = show / "Season 2" / "Fallout.2024.S02E03.mkv"
+    media.parent.mkdir(parents=True)
+    media.touch()
+    (root / "F" / "tvshow.nfo").touch()
+    (root / "tvshow.nfo").touch()
+    assert find_tvshow_nfo(media, root) is None
+    (show / "tvshow.nfo").touch()
+    assert find_tvshow_nfo(media, root) == show / "tvshow.nfo"
+    loose = root / "F" / "Frasier.2023.S02E01.mkv"
+    loose.touch()
+    assert find_tvshow_nfo(loose, root) == root / "F" / "tvshow.nfo"
 
 
 # --- local art --------------------------------------------------------------
@@ -278,6 +317,23 @@ def test_movie_art_generic_names_ignored_in_flat_library_folder(tmp_path: Path) 
     media = tmp_path / "Heat.1995.mkv"
     _touch(media, tmp_path / "poster.jpg", tmp_path / "fanart.jpg", tmp_path / "Heat.1995-poster.jpg")
     assert find_local_art(media, "movie", tmp_path) == LocalArt(poster=tmp_path / "Heat.1995-poster.jpg")
+
+
+def test_movie_art_release_jpg_with_the_video_stem(tmp_path: Path) -> None:
+    root = tmp_path / "MOVIES"
+    folder = root / "B" / "Ballerina 2025 1080p AMZN WEB-DL DDP5 1 Atmos H 264-BYNDR"
+    media = folder / f"{folder.name}.mkv"
+    _touch(media, folder / f"{folder.name}.jpg", folder / "www.YTS.MX.jpg")
+    assert find_local_art(media, "movie", root) == LocalArt(poster=folder / f"{folder.name}.jpg")
+    _touch(folder / "poster.png")
+    assert find_local_art(media, "movie", root).poster == folder / "poster.png"
+
+
+def test_movie_art_generic_names_ignored_in_a_bucket_folder(tmp_path: Path) -> None:
+    bucket = tmp_path / "MOVIES" / "0-9"
+    media = bucket / "28.Years.Later.2025.mkv"
+    _touch(media, bucket / "poster.jpg", bucket / "fanart.jpg", bucket / "28.Years.Later.2025.png")
+    assert find_local_art(media, "movie", tmp_path / "MOVIES") == LocalArt(poster=bucket / "28.Years.Later.2025.png")
 
 
 def test_series_art_with_season_posters(tmp_path: Path) -> None:

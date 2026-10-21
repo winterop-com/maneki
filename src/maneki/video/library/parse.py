@@ -9,13 +9,17 @@ and extras the scanner skips.
 Folder names carry most of the identity in a Plex/Kodi-style library
 (`Movies/Title (Year)/file.mkv`, `TV/Show (Year)/Season 01/file.mkv`), so:
 
-- Movies use the movie folder when the file name is uninformative
+- Bucket folders (`A`, `0-9`, `#`, `A-C`) that group a library alphabetically
+  are transparent: they never name a movie or a show (`is_bucket_dir`).
+- Movies use the nearest movie folder when the file name is uninformative
   (`movie.mkv`, MakeMKV `title_t00.mkv`, obfuscated release names without a
-  year).
-- Episodes take the series title and year from the first folder under the
-  library folder whenever there is one, so every file of a show groups under
-  the same key even when file names disagree; the season falls back to the
-  season folder (`Season 01`, `Specials`).
+  year). A collection folder (`007.Complete.Set.1962-2015`, `Trilogy`, `Box
+  Set`) holds several movies and never names the one inside.
+- Episodes take the series title and year from the series folder (the first
+  non-bucket folder under the library folder, `series_folder`) whenever there
+  is one, so every file of a show groups under the same key even when file
+  names disagree; the season falls back to the season folder (`Season 01`,
+  `Specials`).
 """
 
 from __future__ import annotations
@@ -122,6 +126,17 @@ def fallback_key(
     return f"episode:{ident}:S{season:02d}E{episode:02d}"
 
 
+# --- library layout ---------------------------------------------------------
+
+# `A`, `7`, `Ø`, `#`, `_`, `0-9`, `A-C`: alphabetical grouping folders.
+_BUCKET_RE = re.compile(r"^(?:[^\W_]|[#_]|[^\W_]\s*-\s*[^\W_])$")
+
+
+def is_bucket_dir(name: str) -> bool:
+    """True for a grouping folder (`A`, `0-9`, `#`, `_`, `A-C`) that never names a movie or a show."""
+    return bool(_BUCKET_RE.match(name.strip()))
+
+
 # --- extras -----------------------------------------------------------------
 
 _EXTRA_DIRS = frozenset(
@@ -156,15 +171,19 @@ def is_extra(path: PurePath, folder_root: PurePath | None = None) -> bool:
     suffixes (`-trailer`, `-featurette`, ...) and files inside extras
     folders (`Extras`, `Featurettes`, `Behind The Scenes`, `Trailers`,
     `Sample`, ...). With `folder_root`, every folder below the movie or
-    series folder counts, but that first folder itself never does, so a show
-    called `Extras` still indexes. Without `folder_root` only the parent
-    folder counts, so a volume called `Other` is not an extras folder.
+    series folder counts, but that first folder itself (and any bucket folder
+    above it) never does, so a show called `Extras` still indexes. Without
+    `folder_root` only the parent folder counts, so a volume called `Other`
+    is not an extras folder.
     """
     stem = path.stem
     if _SAMPLE_STEM_RE.search(stem) or _EXTRA_SUFFIX_RE.search(stem):
         return True
     if folder_root is not None and _is_relative(path, folder_root):
-        dirs = _rel_dirs(path, folder_root)[1:]
+        dirs = _rel_dirs(path, folder_root)
+        while dirs and is_bucket_dir(dirs[0]):
+            dirs = dirs[1:]
+        dirs = dirs[1:]
     else:
         dirs = [path.parent.name]
     return any(d.strip().casefold() in _EXTRA_DIRS for d in dirs)
@@ -180,6 +199,12 @@ _SEASON_DIR_RE = re.compile(
 )
 _SPECIALS_DIR_RE = re.compile(r"^(?:season[\s._-]*)?specials?$", re.IGNORECASE)
 _DISC_DIR_RE = re.compile(r"^(?:cd|dvd|disc|disk|part|pt)[\s._-]*\d{1,2}$", re.IGNORECASE)
+# A folder that holds several movies: `007.Complete.Set.1962-2015`, `Alien Quadrilogy`, `Box Set`.
+_COLLECTION_RE = re.compile(
+    r"(?:^|[\s._-])(?:complete[\s._-]*(?:set|collection)|collection|box[\s._-]*set|boxset|trilogy|quadrilogy"
+    r"|pentalogy|hexalogy|anthology)(?=$|[\s._\-\[(])|(?:19|20)\d{2}[\s._]*-[\s._]*(?:19|20)\d{2}",
+    re.IGNORECASE,
+)
 _GENERIC_TITLES = frozenset(
     {"movie", "film", "video", "feature", "main", "main feature", "title", "untitled", "default", "sample"}
 )
@@ -302,11 +327,17 @@ def _with_country(title: str, guess: Mapping[str, Any]) -> str:
 
 
 def _movie_folder(path: PurePath, folder_root: PurePath | None) -> str | None:
-    """Nearest folder above the file that names the movie (skipping `CD1`-style disc folders)."""
-    dirs = _rel_dirs(path, folder_root)
-    for name in reversed(dirs):
-        if not _DISC_DIR_RE.match(name):
-            return name
+    """Nearest folder above the file that names the movie (skipping `CD1`-style disc folders).
+
+    A bucket folder (`A`, `0-9`) or a collection folder (`Complete.Set`)
+    names no movie, and nothing above it does either.
+    """
+    for name in reversed(_rel_dirs(path, folder_root)):
+        if _DISC_DIR_RE.match(name):
+            continue
+        if is_bucket_dir(name) or _COLLECTION_RE.search(name):
+            return None
+        return name
     return None
 
 
@@ -348,15 +379,56 @@ def season_from_dir(name: str) -> int | None:
     return int(m.group("n")) if m else None
 
 
+def _season_dir_index(dirs: list[str]) -> int | None:
+    """Index of the innermost season folder (`Season 01`, `Specials`) in `dirs`."""
+    for i in range(len(dirs) - 1, -1, -1):
+        if season_from_dir(dirs[i]) is not None:
+            return i
+    return None
+
+
+def _series_dir_index(dirs: list[str], season_dir_index: int | None) -> int | None:
+    """Index of the series folder in `dirs` (relative to the library folder).
+
+    The series folder is the first non-bucket folder above the season folder;
+    `-1` means the library folder itself is the show (`<library>/Season 01/...`);
+    `None` means the file has no series folder (loose in the library or a bucket).
+    """
+    candidates = dirs if season_dir_index is None else dirs[:season_dir_index]
+    for i, name in enumerate(candidates):
+        if not is_bucket_dir(name):
+            return i
+    if season_dir_index is not None and not candidates:
+        return -1
+    return None
+
+
+def series_folder[P: PurePath](path: P, folder_root: P) -> P | None:
+    """The series folder of an episode file under a series library folder.
+
+    The first non-bucket folder under `folder_root` (`SERIES/F/Fallout 2024`
+    for `SERIES/F/Fallout 2024/Season 2/x.mkv`); `folder_root` itself for
+    `<library>/Season 01/x.mkv`; `None` for a file outside `folder_root` or
+    loose in it or in a bucket folder.
+    """
+    if not _is_relative(path, folder_root):
+        return None
+    dirs = _rel_dirs(path, folder_root)
+    index = _series_dir_index(dirs, _season_dir_index(dirs))
+    if index is None:
+        return None
+    return folder_root if index < 0 else folder_root.joinpath(*dirs[: index + 1])
+
+
 def parse_episode(path: PurePath, folder_root: PurePath | None = None) -> ParsedEpisode | None:
     """Parse an episode file path; `None` when no episode number can be found.
 
     Args:
         path: The media file.
-        folder_root: The configured series library folder. The first folder
-            under it is the series folder and wins over the file name for the
-            series title and year; without it the file name wins and the
-            parent folders only fill in what the file lacks.
+        folder_root: The configured series library folder. The series folder
+            under it (`series_folder`) wins over the file name for the series
+            title and year; without it the file name wins and the nearest
+            non-bucket parent folder only fills in what the file lacks.
     """
     name = _ID_TAG_RE.sub("", path.name)
     stem = _ID_TAG_RE.sub("", path.stem)
@@ -373,15 +445,10 @@ def parse_episode(path: PurePath, folder_root: PurePath | None = None) -> Parsed
         return None
 
     dirs = _rel_dirs(path, folder_root)
+    season_dir_index = _season_dir_index(dirs)
     season = _first_int(guess.get("season"))
-    season_dir_index: int | None = None
-    for i in range(len(dirs) - 1, -1, -1):
-        dir_season = season_from_dir(dirs[i])
-        if dir_season is not None:
-            season_dir_index = i
-            if season is None:
-                season = dir_season
-            break
+    if season is None and season_dir_index is not None:
+        season = season_from_dir(dirs[season_dir_index])
 
     file_title = _text(guess.get("title"))
     episode_title = _text(guess.get("episode_title"))
@@ -394,14 +461,15 @@ def parse_episode(path: PurePath, folder_root: PurePath | None = None) -> Parsed
 
     series_dir: str | None = None
     rooted = folder_root is not None and _is_relative(path, folder_root)
-    candidates = dirs[:season_dir_index] if season_dir_index is not None else dirs
-    if rooted and candidates:
-        series_dir = candidates[0]
-    elif rooted and season_dir_index is not None and folder_root is not None:
-        # `<library>/Season 01/S01E02.mkv`: the library folder is the show itself.
-        series_dir = folder_root.name
-    elif candidates:
-        series_dir = candidates[-1]
+    if rooted and folder_root is not None:
+        index = _series_dir_index(dirs, season_dir_index)
+        if index is not None:
+            # `-1`: `<library>/Season 01/S01E02.mkv`, the library folder is the show itself.
+            series_dir = folder_root.name if index < 0 else dirs[index]
+    else:
+        candidates = dirs[:season_dir_index] if season_dir_index is not None else dirs
+        named = [d for d in candidates if not is_bucket_dir(d)]
+        series_dir = named[-1] if named else None
 
     series_title: str | None = None
     year: int | None = None
@@ -411,7 +479,8 @@ def parse_episode(path: PurePath, folder_root: PurePath | None = None) -> Parsed
         series_title = file_title
         year = _first_int(guess.get("year"))
     if not series_title:
-        series_title = series_dir or path.parent.name or path.stem
+        parent = path.parent.name
+        series_title = series_dir or (parent if parent and not is_bucket_dir(parent) else path.stem)
 
     return ParsedEpisode(
         series_title=series_title,
