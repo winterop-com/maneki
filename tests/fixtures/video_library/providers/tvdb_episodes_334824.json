@@ -1,0 +1,35 @@
+{
+  "status": "success",
+  "data": {
+    "series": {
+      "id": 334824,
+      "name": "Dark",
+      "originalLanguage": "deu"
+    },
+    "episodes": [
+      {
+        "id": 6371440,
+        "seasonNumber": 1,
+        "number": 1,
+        "name": "Geheimnisse",
+        "overview": "Ein Junge verschwindet.",
+        "aired": "2017-12-01",
+        "runtime": 52,
+        "image": null
+      },
+      {
+        "id": 6371441,
+        "seasonNumber": 1,
+        "number": 2,
+        "name": "Lügen",
+        "overview": "Jonas kehrt zurück.",
+        "aired": "2017-12-01",
+        "runtime": 45,
+        "image": null
+      }
+    ]
+  },
+  "links": {
+    "next": null
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "status": "success",
+  "data": [
+    {
+      "objectID": "series-81189",
+      "tvdb_id": "81189",
+      "name": "Breaking Bad",
+      "year": "2008",
+      "first_air_time": "2008-01-20",
+      "overview": "Walter White, a New Mexico chemistry teacher, is diagnosed with Stage III cancer and given a prognosis of only two years left to live.",
+      "image_url": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg",
+      "primary_language": "eng",
+      "type": "series",
+      "translations": {
+        "eng": "Breaking Bad",
+        "deu": "Breaking Bad"
+      },
+      "overviews": {
+        "eng": "Walter White, a New Mexico chemistry teacher, is diagnosed with Stage III cancer and given a prognosis of only two years left to live."
+      }
+    },
+    {
+      "objectID": "series-334824",
+      "tvdb_id": "334824",
+      "name": "Dark",
+      "year": "2017",
+      "first_air_time": "2017-12-01",
+      "overview": "Ein vermisstes Kind entfesselt ein mysteriöses Rätsel, das vier Familien in einer deutschen Kleinstadt zusammenführt.",
+      "image_url": "/banners/v4/series/334824/posters/5e6ac1d3b8b0f.jpg",
+      "primary_language": "deu",
+      "type": "series",
+      "translations": {
+        "deu": "Dark",
+        "eng": "Dark"
+      },
+      "overviews": {
+        "deu": "Ein vermisstes Kind entfesselt ein mysteriöses Rätsel, das vier Familien in einer deutschen Kleinstadt zusammenführt.",
+        "eng": "A missing child sets four families on a frantic hunt for answers as they unearth a mind-bending mystery that spans three generations."
+      }
+    }
+  ]
+}

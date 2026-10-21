@@ -67,8 +67,8 @@ src/maneki/audio/
     discovery.py     watcher.py
     endpoints/       __init__.py  system.py    browsing.py  media.py
                      search.py    scan.py      extras.py
-  enrich/            __init__.py  _http.py     musicbrainz.py
-                     coverart.py  musichoarders.py  acoustid.py
+  enrich/            __init__.py  musicbrainz.py    coverart.py
+                     musichoarders.py  acoustid.py  (HTTP via maneki/throttled_http.py)
 tests/               pytest suite
 docs/                this site
 pyproject.toml       Makefile     mkdocs.yml

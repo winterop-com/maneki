@@ -19,12 +19,12 @@ Handler = Callable[[httpx.Request], httpx.Response]
 @pytest.fixture(autouse=True)
 def _fast_http(monkeypatch: pytest.MonkeyPatch) -> None:
     """No real throttling or backoff in unit tests; reset the per-host state each test."""
-    from maneki.audio.enrich import _http
+    from maneki import throttled_http
 
-    monkeypatch.setattr(_http, "RATE_LIMIT_SECONDS", 0.0)
-    monkeypatch.setattr(_http, "RETRY_BACKOFF_SECONDS", (0.0, 0.0))
-    monkeypatch.setattr(_http, "_throttles", {})
-    monkeypatch.setattr(_http, "_exhausted_ladders", {})
+    monkeypatch.setattr(throttled_http, "RATE_LIMIT_SECONDS", 0.0)
+    monkeypatch.setattr(throttled_http, "RETRY_BACKOFF_SECONDS", (0.0, 0.0))
+    monkeypatch.setattr(throttled_http, "_throttles", {})
+    monkeypatch.setattr(throttled_http, "_exhausted_ladders", {})
 
 
 def _client_with(handler: Handler) -> httpx.Client:
@@ -285,9 +285,9 @@ def test_throttled_get_retries_transient_503() -> None:
 
 
 def test_throttled_get_gives_up_after_backoff_exhausted(monkeypatch: pytest.MonkeyPatch) -> None:
-    from maneki.audio.enrich import _http
+    from maneki import throttled_http
 
-    monkeypatch.setattr(_http, "RETRY_BACKOFF_SECONDS", (0.0,))
+    monkeypatch.setattr(throttled_http, "RETRY_BACKOFF_SECONDS", (0.0,))
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -305,10 +305,10 @@ def test_throttled_get_gives_up_after_backoff_exhausted(monkeypatch: pytest.Monk
 
 def test_throttled_get_breaker_stops_retrying_after_repeated_outage(monkeypatch: pytest.MonkeyPatch) -> None:
     """After RETRY_BREAKER_THRESHOLD exhausted ladders the host is single-shot."""
-    from maneki.audio.enrich import _http
+    from maneki import throttled_http
 
-    monkeypatch.setattr(_http, "RETRY_BACKOFF_SECONDS", (0.0,))
-    monkeypatch.setattr(_http, "RETRY_BREAKER_THRESHOLD", 2)
+    monkeypatch.setattr(throttled_http, "RETRY_BACKOFF_SECONDS", (0.0,))
+    monkeypatch.setattr(throttled_http, "RETRY_BREAKER_THRESHOLD", 2)
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -318,24 +318,24 @@ def test_throttled_get_breaker_stops_retrying_after_repeated_outage(monkeypatch:
 
     client = _client_with(handler)
     for _ in range(2):
-        _http.throttled_get(client, "https://musicbrainz.org/ws/2/release/", host_key="musicbrainz.org")
+        throttled_http.throttled_get(client, "https://musicbrainz.org/ws/2/release/", host_key="musicbrainz.org")
     assert calls == 4  # two ladders of (attempt + 1 retry)
-    _http.throttled_get(client, "https://musicbrainz.org/ws/2/release/", host_key="musicbrainz.org")
+    throttled_http.throttled_get(client, "https://musicbrainz.org/ws/2/release/", host_key="musicbrainz.org")
     assert calls == 5  # breaker tripped: single shot, no retry
 
 
 def test_retry_after_header_is_sanitised() -> None:
-    from maneki.audio.enrich import _http
+    from maneki import throttled_http
 
     def response_with(value: str) -> httpx.Response:
         return httpx.Response(503, headers={"Retry-After": value})
 
-    assert _http._retry_delay(response_with("3"), 9.0) == 3.0
-    assert _http._retry_delay(response_with("nan"), 9.0) == 9.0
-    assert _http._retry_delay(response_with("inf"), 9.0) == 9.0
-    assert _http._retry_delay(response_with("-5"), 9.0) == 9.0
-    assert _http._retry_delay(response_with("Wed, 21 Oct 2015 07:28:00 GMT"), 9.0) == 9.0
-    assert _http._retry_delay(response_with("999"), 9.0) == _http.MAX_RETRY_AFTER_SECONDS
+    assert throttled_http._retry_delay(response_with("3"), 9.0) == 3.0
+    assert throttled_http._retry_delay(response_with("nan"), 9.0) == 9.0
+    assert throttled_http._retry_delay(response_with("inf"), 9.0) == 9.0
+    assert throttled_http._retry_delay(response_with("-5"), 9.0) == 9.0
+    assert throttled_http._retry_delay(response_with("Wed, 21 Oct 2015 07:28:00 GMT"), 9.0) == 9.0
+    assert throttled_http._retry_delay(response_with("999"), 9.0) == throttled_http.MAX_RETRY_AFTER_SECONDS
 
 
 def test_musicbrainz_no_edition_fallback_when_edition_title_scored_low() -> None:

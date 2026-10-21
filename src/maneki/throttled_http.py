@@ -1,4 +1,9 @@
-"""Shared httpx client + 1 req/sec throttle for online enrichment providers."""
+"""Shared httpx client, per-host throttle, retry ladder and breaker for online providers.
+
+Used by the audio enrichers (MusicBrainz, Cover Art Archive, AcoustID), the
+book catalog and the video library providers (TMDB, TVDB). Each caller names
+itself in the User-Agent through `user_agent(component)`.
+"""
 
 from __future__ import annotations
 
@@ -6,12 +11,12 @@ import math
 import socket
 import threading
 import time
+from typing import Any
 
 import httpx2 as httpx
 
 from maneki import __version__
 
-USER_AGENT = f"maneki/audio/{__version__} ( https://github.com/winterop-com/maneki )"
 DEFAULT_TIMEOUT = 15.0
 RATE_LIMIT_SECONDS = 1.0  # MusicBrainz allows 1 req/sec for anonymous use.
 # MusicBrainz answers 503 (and occasionally 429) when it is overloaded or
@@ -25,6 +30,11 @@ MAX_RETRY_AFTER_SECONDS = 30.0
 # through single-shot. Keeps a sustained outage from adding the full backoff
 # to every album of a long batch run.
 RETRY_BREAKER_THRESHOLD = 2
+
+
+def user_agent(component: str) -> str:
+    """User-Agent naming the maneki component that makes the request (`audio`, `books`, `video`)."""
+    return f"maneki/{component}/{__version__} ( https://github.com/winterop-com/maneki )"
 
 
 class _Throttle:
@@ -60,17 +70,17 @@ _throttle_lock = threading.Lock()
 _exhausted_ladders: dict[str, int] = {}
 
 
-def get_client() -> httpx.Client:
-    """Build an httpx client with our polite defaults. Caller closes it."""
+def get_client(agent: str) -> httpx.Client:
+    """Build an httpx client with our polite defaults and User-Agent `agent`. Caller closes it."""
     return httpx.Client(
-        headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        headers={"User-Agent": agent, "Accept": "application/json"},
         timeout=DEFAULT_TIMEOUT,
         follow_redirects=True,
     )
 
 
-def is_online(timeout: float = 0.5, *, host: str = "musicbrainz.org") -> bool:
-    """Return True when `host` (MusicBrainz by default) is reachable (TCP-level check, no HTTP).
+def is_online(*, host: str, timeout: float = 0.5) -> bool:
+    """Return True when `host` is reachable on port 443 (TCP-level check, no HTTP).
 
     Short timeout (500 ms) — a real handshake completes in well under 100 ms;
     blocking longer just adds latency to offline runs. On flaky networks where
@@ -106,30 +116,53 @@ def _record_ladder_outcome(host_key: str, exhausted: bool) -> None:
         _exhausted_ladders[host_key] = _exhausted_ladders.get(host_key, 0) + 1 if exhausted else 0
 
 
-def throttled_get(client: httpx.Client, url: str, *, host_key: str, **kwargs: object) -> httpx.Response:
-    """GET `url` with a host-keyed minimum-interval throttle applied first.
+def throttled_request(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    host_key: str,
+    min_interval: float | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send `method url` with a host-keyed minimum-interval throttle applied first.
 
-    Transient 503/429 answers are retried once per entry in
-    `RETRY_BACKOFF_SECONDS`; the last response is returned either way so
-    callers keep their own `raise_for_status()` handling. After
-    `RETRY_BREAKER_THRESHOLD` consecutive exhausted ladders the host is
-    considered down and further calls are single-shot (a success resets it).
+    `min_interval` sets the gap between requests to `host_key` the first time
+    the host is seen (default `RATE_LIMIT_SECONDS`). Transient 503/429 answers
+    are retried once per entry in `RETRY_BACKOFF_SECONDS`; the last response
+    is returned either way so callers keep their own `raise_for_status()`
+    handling. After `RETRY_BREAKER_THRESHOLD` consecutive exhausted ladders
+    the host is considered down and further calls are single-shot (a success
+    resets it).
     """
+    interval = RATE_LIMIT_SECONDS if min_interval is None else min_interval
     with _throttle_lock:
-        throttle = _throttles.setdefault(host_key, _Throttle(RATE_LIMIT_SECONDS))
+        throttle = _throttles.setdefault(host_key, _Throttle(interval))
         tripped = _exhausted_ladders.get(host_key, 0) >= RETRY_BREAKER_THRESHOLD
     backoffs: tuple[float, ...] = () if tripped else RETRY_BACKOFF_SECONDS
     for backoff in backoffs:
         throttle.wait()
-        response = client.get(url, **kwargs)  # type: ignore[arg-type]
+        response = client.request(method, url, **kwargs)
         if response.status_code not in RETRY_STATUSES:
             _record_ladder_outcome(host_key, exhausted=False)
             return response
         throttle.hold(_retry_delay(response, backoff))
     throttle.wait()
-    response = client.get(url, **kwargs)  # type: ignore[arg-type]
+    response = client.request(method, url, **kwargs)
     if not tripped:
         _record_ladder_outcome(host_key, exhausted=response.status_code in RETRY_STATUSES)
     elif response.status_code not in RETRY_STATUSES:
         _record_ladder_outcome(host_key, exhausted=False)
     return response
+
+
+def throttled_get(
+    client: httpx.Client,
+    url: str,
+    *,
+    host_key: str,
+    min_interval: float | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """GET `url` through `throttled_request`."""
+    return throttled_request(client, "GET", url, host_key=host_key, min_interval=min_interval, **kwargs)

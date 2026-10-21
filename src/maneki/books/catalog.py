@@ -22,8 +22,8 @@ import unicodedata
 
 import httpx2 as httpx
 
-from maneki.audio.enrich._http import get_client, throttled_get
 from maneki.books.models import CatalogBook, CatalogChapters, Chapter, NameGuess
+from maneki.throttled_http import get_client, throttled_get, user_agent
 
 log = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ class BookCatalog:
     """Audible, Audnexus and iTunes behind one client. Close it when done."""
 
     def __init__(self, client: httpx.Client | None = None) -> None:
-        self._client = client or get_client()
+        self._client = client or get_client(user_agent("books"))
         self._owns_client = client is None
 
     def close(self) -> None:

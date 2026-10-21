@@ -22,7 +22,7 @@ from pathlib import Path
 import httpx2 as httpx
 from pydantic import BaseModel, ConfigDict
 
-from maneki.audio.enrich._http import get_client, throttled_get
+from maneki.throttled_http import get_client, throttled_get, user_agent
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +116,7 @@ class AcoustIdProvider:
         fp = fingerprint(path)
         if fp is None:
             return None
-        client = self._client or get_client()
+        client = self._client or get_client(user_agent("audio"))
         try:
             try:
                 response = throttled_get(
