@@ -121,14 +121,17 @@ export function rowsOf(browse: VideoBrowse): BrowseRow[] {
  */
 export const STARTED_AFTER_S = 15
 
+/** The part of a saved place the resume rules read: the folder browser's and the library's alike. */
+type SavedPlace = Pick<VideoProgress, 'position_s' | 'finished'>
+
 /** Where a player should open: what was saved, or the top. */
-export function resumeAt(progress: VideoProgress | null): number {
+export function resumeAt(progress: SavedPlace | null): number {
     if (progress === null || progress.finished) return 0
     return progress.position_s >= STARTED_AFTER_S ? progress.position_s : 0
 }
 
 /** Whether a row has a position worth drawing under it. A finished video says so instead. */
-export function started(progress: VideoProgress | null | undefined): boolean {
+export function started(progress: SavedPlace | null | undefined): boolean {
     if (progress === undefined || progress === null || progress.finished) return false
     return progress.position_s >= STARTED_AFTER_S
 }
