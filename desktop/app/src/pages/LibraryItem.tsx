@@ -2,6 +2,7 @@ import { CircleCheck, FileX, Play, Unplug, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 
+import { MatchAdmin, useRematch } from '@/components/library/Admin'
 import { EpisodeRow } from '@/components/library/Cards'
 import { Hero } from '@/components/library/Hero'
 import { LibraryNotice } from '@/components/library/Marks'
@@ -22,6 +23,7 @@ import {
     sourceFormat,
     sourceStateLabel,
 } from '@/lib/library'
+import type { MatchOutcome, MatchTarget } from '@/lib/library-admin'
 import type { LibraryCredit, LibraryItemDetail, LibrarySourceState, LibrarySourceView } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { fileSize, resumeAt } from '@/lib/video'
@@ -36,15 +38,16 @@ export function LibraryItemPage() {
 function Item({ id }: { id: number }) {
     const detail = useAnswer(`item:${String(id)}`, () => library.item(id))
     const [picked, setPicked] = useState<number | null>(null)
+    const { replaced, onMatched } = useRematch(id)
     if (detail.refusal !== null) return <LibraryNotice>{detail.refusal}</LibraryNotice>
     if (detail.value === null) return <Spinner label="Loading" />
-    const found = detail.value
+    const found = replaced ?? detail.value
     // A series or a season has its own page; an address that names one by item id goes there.
     if (found.kind === 'series') return <Navigate to={seriesHref(found.id)} replace />
     if (found.kind === 'season' && found.series !== null && found.season_no !== null) {
         return <Navigate to={seasonHref(found.series.id, found.season_no)} replace />
     }
-    return <ItemDetail detail={found} picked={picked} onPick={setPicked} />
+    return <ItemDetail detail={found} picked={picked} onPick={setPicked} onMatched={onMatched} />
 }
 
 /**
@@ -58,11 +61,14 @@ export function ItemDetail({
     detail,
     picked,
     onPick,
+    onMatched,
 }: {
     detail: LibraryItemDetail
     /** The source somebody chose here, or null for the server's default. */
     picked: number | null
     onPick: (sourceId: number) => void
+    /** A fix match landed; the admin's control is drawn only when this is given. */
+    onMatched?: (outcome: MatchOutcome, target: MatchTarget) => void
 }) {
     const source = chooseSource(detail, picked)
     const refusal = playRefusal(detail)
@@ -88,7 +94,7 @@ export function ItemDetail({
             </p>
         ) : undefined
 
-    const actions =
+    const play =
         source !== null ? (
             <Link
                 to={libraryWatchHref(detail.id, source.id)}
@@ -108,6 +114,12 @@ export function ItemDetail({
                 </p>
             </div>
         )
+    const actions = (
+        <>
+            {play}
+            {onMatched !== undefined && <MatchAdmin detail={detail} onMatched={onMatched} />}
+        </>
+    )
 
     return (
         <div className="flex flex-col gap-6 pb-6">

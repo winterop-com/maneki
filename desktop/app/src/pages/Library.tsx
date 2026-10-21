@@ -2,6 +2,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft } from 'lucide-reac
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useParams, useSearchParams } from 'react-router'
 
+import { MatchAdmin, useRematch } from '@/components/library/Admin'
 import { EpisodeRow, EpisodeTile, PosterCard, SeasonTile } from '@/components/library/Cards'
 import { Hero } from '@/components/library/Hero'
 import { LibraryBar } from '@/components/library/LibraryBar'
@@ -324,13 +325,16 @@ export function LibrarySeriesPage() {
     const id = idOf(useParams().seriesId)
     const detail = useAnswer(id === null ? null : `series:${String(id)}`, () => library.item(id ?? 0))
     const seasons = useAnswer(id === null ? null : `seasons:${String(id)}`, () => library.seasons(id ?? 0))
+    const { replaced, onMatched } = useRematch(id ?? 0)
     if (id === null) return <LibraryNotice>No such series.</LibraryNotice>
     const refusal = detail.refusal ?? seasons.refusal
     if (refusal !== null) return <LibraryNotice>{refusal}</LibraryNotice>
     if (detail.value === null) return <Spinner label="Loading the series" />
+    // A fix landed on this series; another series' page under the same screen is drawn from its own read.
+    const shown = replaced !== null && replaced.id === id ? replaced : detail.value
     return (
         <div className="flex flex-col gap-4 pb-4">
-            <Hero detail={detail.value} art="poster" />
+            <Hero detail={shown} art="poster" actions={<MatchAdmin detail={shown} onMatched={onMatched} />} />
             <section aria-label="Seasons">
                 <h2 className="px-3 text-sm font-medium">Seasons</h2>
                 {seasons.value === null ? (
