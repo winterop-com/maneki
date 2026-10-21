@@ -15,6 +15,7 @@
 import {
     BookAudio,
     Clapperboard,
+    LibraryBig,
     ListMusic,
     MonitorPlay,
     Music,
@@ -26,7 +27,7 @@ import {
 import type { Capabilities } from '@/lib/types'
 
 /** The libraries an entry can hang off, spelled as `/capabilities` spells them. */
-export type Library = 'audio' | 'video' | 'books' | 'radio' | 'youtube'
+export type Library = 'audio' | 'video' | 'books' | 'radio' | 'youtube' | 'library'
 
 /** One entry in the rail: where it goes, what it is called, and the mark beside it. */
 export interface NavEntry {
@@ -65,6 +66,9 @@ export const PLAYLISTS_PATH = '/playlists'
 
 /** Where the subscribed channels are, which a channel and a video both sit under. */
 export const YOUTUBE_PATH = '/youtube'
+
+/** Where the movie and series library opens. */
+export const LIBRARY_PATH = '/library'
 
 export const NAV: NavSection[] = [
     {
@@ -120,6 +124,13 @@ export const NAV: NavSection[] = [
                 requires: 'video',
             },
             {
+                path: LIBRARY_PATH,
+                label: 'Library',
+                hint: 'Movies and series, with posters, seasons and where you stopped',
+                icon: LibraryBig,
+                requires: 'library',
+            },
+            {
                 path: YOUTUBE_PATH,
                 label: 'YouTube',
                 hint: 'Channels you subscribed to, and what they put out',
@@ -133,7 +144,8 @@ export const NAV: NavSection[] = [
 /** Whether this server has what an entry needs. */
 function present(entry: NavEntry, caps: Capabilities | null): boolean {
     if (entry.requires === null) return true
-    return caps !== null && caps[entry.requires]
+    // `=== true`: a server from before a capability existed leaves the field out, which is no.
+    return caps !== null && caps[entry.requires] === true
 }
 
 /**
