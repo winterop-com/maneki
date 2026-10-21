@@ -118,17 +118,18 @@ def test_schema_bump_migrates_in_place_and_keeps_rows(tmp_path: Path, monkeypatc
         conn.execute("ALTER TABLE item ADD COLUMN tagline TEXT")
         conn.execute("UPDATE item SET tagline = 'migrated'")
 
-    monkeypatch.setattr(db_mod, "SCHEMA_VERSION", 2)
-    monkeypatch.setitem(db_mod.MIGRATIONS, 1, add_tagline)
+    current = db_mod.SCHEMA_VERSION
+    monkeypatch.setattr(db_mod, "SCHEMA_VERSION", current + 1)
+    monkeypatch.setitem(db_mod.MIGRATIONS, current, add_tagline)
     with LibraryDB(path) as lib:
-        assert lib.schema_version == 2
+        assert lib.schema_version == current + 1
         assert lib._conn.execute("SELECT tagline FROM item WHERE id = ?", (movie.id,)).fetchone()[0] == "migrated"
         kept = lib.get_item(movie.id)
         assert kept is not None and kept.match_state is MatchState.MANUAL and kept.tmdb_id == 949
         assert lib.get_progress("alice", movie.id) is not None
         assert [s.rel_path for s in lib.item_sources(movie.id)] == ["Heat.mkv"]
-    with LibraryDB(path) as lib:  # already at v2: the step does not run again
-        assert lib.schema_version == 2
+    with LibraryDB(path) as lib:  # already at the new version: the step does not run again
+        assert lib.schema_version == current + 1
     assert calls == [1]
 
 
