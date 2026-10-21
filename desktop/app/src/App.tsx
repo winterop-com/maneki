@@ -7,6 +7,16 @@ import { useStore } from '@/hooks/use-store'
 import { connect, sessionStore } from '@/lib/session'
 import { setPlayerCredentials } from '@/lib/player'
 import { BooksPage } from '@/pages/Books'
+import {
+    LibraryGridPage,
+    LibraryHomePage,
+    LibraryLayout,
+    LibrarySearchPage,
+    LibrarySeasonPage,
+    LibrarySeriesPage,
+} from '@/pages/Library'
+import { LibraryItemPage } from '@/pages/LibraryItem'
+import { LibraryWatchPage } from '@/pages/LibraryWatch'
 import { MusicPage } from '@/pages/Music'
 import { NotFound } from '@/pages/NotFound'
 import { PlaylistsPage } from '@/pages/Playlists'
@@ -73,6 +83,17 @@ export default function App() {
             <Routes>
                 <Route path="/books" element={<BooksPage />} />
                 <Route path="/books/:bookId" element={<BooksPage />} />
+                <Route path="/library" element={<LibraryLayout />}>
+                    <Route index element={<LibraryHomePage />} />
+                    {/* Keyed so a switch between the two grids starts the other one fresh. */}
+                    <Route path="movies" element={<LibraryGridPage key="movies" kind="movies" />} />
+                    <Route path="series" element={<LibraryGridPage key="series" kind="series" />} />
+                    <Route path="series/:seriesId" element={<LibrarySeriesPage />} />
+                    <Route path="series/:seriesId/season/:seasonNo" element={<LibrarySeasonPage />} />
+                    <Route path="item/:itemId" element={<LibraryItemPage />} />
+                    <Route path="search" element={<LibrarySearchPage />} />
+                </Route>
+                <Route path="/library/watch/:itemId" element={<LibraryWatchPage />} />
                 <Route path="/music" element={<MusicPage />} />
                 <Route path="/music/artist/:artistId" element={<MusicPage />} />
                 <Route path="/music/album/:albumId" element={<MusicPage />} />
