@@ -603,11 +603,27 @@ def test_capabilities_report_the_library_when_folders_are_configured(tmp_path: P
     assert (tmp_path / "data" / "library.db").is_file()
 
 
-def test_capabilities_without_library_folders(tmp_path: Path) -> None:
-    client = _combined(tmp_path, "")
-    assert client.get("/capabilities").json()["library"] is False
-    assert client.get("/video/capabilities").json()["library"] is False
-    assert client.get("/video/api/library/movies").status_code == 404
+def test_first_folder_added_without_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    movies = tmp_path / "Movies"
+    (movies / "Heat (1995)").mkdir(parents=True)
+    (movies / "Heat (1995)" / "Heat.1995.mkv").write_bytes(b"not really a movie" * 64)
+    monkeypatch.setenv("MANEKI_CONFIG", str(tmp_path / "maneki.toml"))  # the file the admin API writes
+    with _combined(tmp_path, f'[library]\ndata_dir = "{tmp_path / "data"}"\n') as client:
+        # No folders yet: the library is off for clients, but its API is there for the admin.
+        assert client.get("/capabilities").json()["library"] is False
+        assert client.get("/video/capabilities").json()["library"] is False
+        assert client.get("/video/api/library/folders").json() == []
+
+        added = client.post("/video/api/library/folders", json={"path": str(movies), "type": "movies"})
+
+        assert added.status_code == 200, added.text
+        assert client.get("/capabilities").json()["library"] is True
+        assert client.get("/video/capabilities").json()["library"] is True
+        deadline = time.monotonic() + 10
+        while client.get("/video/api/library/movies").json()["total"] == 0 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        [heat] = client.get("/video/api/library/movies").json()["items"]
+        assert (heat["title"], heat["year"]) == ("Heat", 1995)
 
 
 # -- speed ------------------------------------------------------------------------

@@ -184,10 +184,14 @@ def create_combined_app(
     from maneki.settings import get_settings
 
     users = UserRegistry.from_settings(root) if get_settings().users else UserRegistry.single_user(root, cfg)
-    # The movie and series library: on when `[[library.folders]]` is configured and its DB opens.
-    # It lives in the video app, which is then mounted even without video under the root.
+    # The movie and series library: its DB and job are opened even before any
+    # `[[library.folders]]` exists, so the first folder an admin adds in the UI is
+    # scanned without a restart. `library` in /capabilities follows the current
+    # folders. It lives in the video app (always mounted, YouTube needs it).
     library_db, library_job = _open_library()
-    library_present = library_db is not None
+
+    def library_on() -> bool:
+        return library_job is not None and bool(library_job.settings().folders)
 
     # Lifespan: orphan-cleanup pass on startup, no eager prewarm.
     #
@@ -463,7 +467,7 @@ def create_combined_app(
             "youtube": youtube_present,
             "radio": radio_present,
             "books": books_present,
-            "library": library_present,
+            "library": library_on(),
             "auth_required": enable_auth,
             "endpoints": {
                 # Mounted whenever local audio OR radio is on, so the Subsonic
@@ -524,7 +528,7 @@ def create_combined_app(
             books=books_index,
         )
 
-    if video_present or youtube_present or library_present:
+    if video_present or youtube_present or library_db is not None:
         # Mounted even with no local video so the YouTube endpoints exist; the
         # local-library scan/prewarm/watcher in the lifespan stays gated on
         # `video_present`, so an audio-only library pays no scan cost.
@@ -821,7 +825,7 @@ def _mount_video(
 
 
 def _open_library() -> tuple[LibraryDB | None, LibraryJob | None]:
-    """The library DB and its indexing job when `[[library.folders]]` is set, else (None, None).
+    """The library DB and its indexing job; folders are read from the settings at every run.
 
     A DB that cannot be opened (newer schema, unwritable data dir) is logged and
     leaves the library off rather than stopping the server.
@@ -829,14 +833,11 @@ def _open_library() -> tuple[LibraryDB | None, LibraryJob | None]:
     import sqlite3
 
     from maneki.settings import get_settings
-
-    settings = get_settings().library
-    if not settings.folders:
-        return None, None
     from maneki.video.library.config import library_db_path
     from maneki.video.library.db import LibraryDB, LibraryDBError
     from maneki.video.library.job import LibraryJob
 
+    settings = get_settings().library
     path = library_db_path(settings)
     try:
         db = LibraryDB(path)

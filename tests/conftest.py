@@ -24,13 +24,17 @@ def _no_forced_color(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _isolate_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
-    """Point `get_settings()` at an empty per-test config.
+def _isolate_settings(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Point `get_settings()` at an empty per-test config, and the data dir at a temp one.
 
     Without this, `get_settings()` (read by `create_app` / `create_combined_app`
     to decide the user set) would pick up the developer's real
     `~/.config/maneki/maneki.toml` and leak `[[users]]` into unrelated tests,
     and its `lru_cache` would carry config written by one test into the next.
+    Every combined app also opens the movie library's `library.db` in the data
+    dir (`$XDG_DATA_HOME/maneki`), and the library admin API writes
+    `config_path()` (`$MANEKI_CONFIG`, else `$XDG_CONFIG_HOME/maneki/maneki.toml`);
+    neither may be the developer's real one.
     Tests that need a specific config re-point these themselves.
     """
     from maneki.settings import Settings, reset_settings_cache
@@ -41,6 +45,9 @@ def _isolate_settings(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
     # touch `config_dir`/`config_path` so tests of those keep their real values;
     # per-test fixtures that set their own `toml_file` win (set after this).
     empty = tmp_path_factory.mktemp("settings") / "maneki.toml"
+    monkeypatch.setenv("XDG_DATA_HOME", str(empty.parent / "data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(empty.parent / "config"))
+    monkeypatch.delenv("MANEKI_CONFIG", raising=False)
     original_toml = Settings.model_config.get("toml_file")
     Settings.model_config["toml_file"] = str(empty)
     reset_settings_cache()

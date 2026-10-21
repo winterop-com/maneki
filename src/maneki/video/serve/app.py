@@ -271,8 +271,8 @@ def create_app(
             "audio": False,
             "video": len(videos) > 0,
             "video_count": len(videos),
-            # The movie and series library API under /api/library (folders configured).
-            "library": library_db is not None and library_job is not None,
+            # The movie and series library: its API is under /api/library; true once folders are configured.
+            "library": library_db is not None and library_job is not None and bool(library_job.settings().folders),
         }
 
     @app.get("/api/videos")
