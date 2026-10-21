@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<movie>
+    <title>The Matrix</title>
+    <originaltitle>The Matrix</originaltitle>
+    <sorttitle>Matrix</sorttitle>
+    <ratings>
+        <rating name="imdb" max="10">
+            <value>8.7</value>
+            <votes>2100000</votes>
+        </rating>
+        <rating name="themoviedb" max="10" default="true">
+            <value>8.2</value>
+            <votes>25000</votes>
+        </rating>
+    </ratings>
+    <userrating>0</userrating>
+    <outline>A hacker learns the truth.</outline>
+    <plot>Set in the 22nd century, The Matrix tells the story of a computer hacker who joins a group of underground insurgents fighting the vast and powerful computers who now rule the earth.</plot>
+    <runtime>136</runtime>
+    <uniqueid type="imdb">tt0133093</uniqueid>
+    <uniqueid type="tmdb" default="true">603</uniqueid>
+    <genre>Action</genre>
+    <genre>Science Fiction</genre>
+    <premiered>1999-03-30</premiered>
+    <studio>Village Roadshow Pictures</studio>
+    <actor>
+        <name>Keanu Reeves</name>
+        <role>Neo</role>
+        <order>0</order>
+    </actor>
+</movie>
