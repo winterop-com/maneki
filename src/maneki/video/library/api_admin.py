@@ -8,22 +8,25 @@ Folder changes go through `maneki.toml` (`[[library.folders]]`, the rest of the
 file untouched), then the settings are reloaded, the DB folders are synced and
 a scan is requested, so a new folder is indexed without a restart.
 
-`metadata` and `scanner` are resolved when a route runs, through the
-`_Metadata` and `_Scanner` protocols that spell out the functions used.
+Errors: an unknown item or folder is 404; a season or episode, the wrong
+provider for the kind, or a provider id the provider does not know
+(`metadata.MatchError`) is 422; a provider that fails or rejects the key
+(`ProviderError`, `ProviderAuthError`) is 502; a `maneki.toml` that cannot be
+rewritten is 409.
 """
 
 from __future__ import annotations
 
-import importlib
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, Protocol, cast
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 
 from maneki.settings import write_library_folders
+from maneki.video.library import metadata, scanner
 from maneki.video.library.config import FolderConfig, LibrarySettings
 from maneki.video.library.db import LibraryDB
 from maneki.video.library.models import FolderType, Item, ItemKind, LibraryFolder
@@ -73,30 +76,6 @@ class CleanupResult(BaseModel):
 
     sources: int
     items: int
-
-
-class _Metadata(Protocol):
-    def search_candidates(
-        self, settings: LibrarySettings, kind: Literal["movie", "series"], query: str, year: int | None = None
-    ) -> list[MatchCandidate]: ...
-
-    def apply_match(
-        self, db: LibraryDB, settings: LibrarySettings, item_id: int, provider: ProviderName, provider_id: int
-    ) -> Item: ...
-
-    def clear_match(self, db: LibraryDB, item_id: int) -> Item: ...
-
-
-class _Scanner(Protocol):
-    def sync_folders(self, db: LibraryDB, settings: LibrarySettings) -> list[LibraryFolder]: ...
-
-
-def _metadata() -> _Metadata:
-    return cast(_Metadata, importlib.import_module("maneki.video.library.metadata"))
-
-
-def _scanner() -> _Scanner:
-    return cast(_Scanner, importlib.import_module("maneki.video.library.scanner"))
 
 
 def build_library_admin_router(
@@ -151,9 +130,9 @@ def build_library_admin_router(
     def save_folders(folders: list[FolderConfig]) -> LibrarySettings:
         """Write `[[library.folders]]` and reload; 409 when the writer refuses, cannot write, or did not take.
 
-        A hand-written inline `folders = [...]` makes the writer refuse adding a
-        block, but writing an empty list leaves the inline array in place, so
-        the reloaded folders are compared with what was asked for.
+        The writer refuses a hand-written inline `folders = [...]`. The reloaded
+        folders are still compared with what was asked for: an environment
+        override (`MANEKI_LIBRARY__FOLDERS`) wins over the file.
         """
         try:
             write_library_folders(folders)
@@ -163,12 +142,12 @@ def build_library_admin_router(
         if settings.folders != folders:
             raise HTTPException(
                 status_code=409,
-                detail="maneki.toml not updated: its library folders are not [[library.folders]] blocks",
+                detail="maneki.toml written, but the library folders come from somewhere else (environment?)",
             )
         return settings
 
     def sync(settings: LibrarySettings) -> None:
-        _scanner().sync_folders(db, settings)
+        scanner.sync_folders(db, settings)
 
     def synced_folder(path: Path) -> LibraryFolder:
         folder = db.get_folder_by_path(path)
@@ -186,7 +165,7 @@ def build_library_admin_router(
     ) -> list[MatchCandidate]:
         """Provider candidates for a title: TMDB for movies, TVDB for series."""
         try:
-            return _metadata().search_candidates(settings_provider(), kind, q.strip(), year)
+            return metadata.search_candidates(settings_provider(), kind, q.strip(), year)
         except ProviderError as exc:
             raise HTTPException(status_code=502, detail=f"metadata provider failed: {exc}") from exc
 
@@ -202,7 +181,9 @@ def build_library_admin_router(
         if body.provider != provider:
             raise HTTPException(status_code=422, detail=f"a {item.kind.value} is matched against {provider}")
         try:
-            matched = _metadata().apply_match(db, settings_provider(), item_id, body.provider, body.provider_id)
+            matched = metadata.apply_match(db, settings_provider(), item_id, body.provider, body.provider_id)
+        except metadata.MatchError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         except ProviderError as exc:
             raise HTTPException(status_code=502, detail=f"metadata provider failed: {exc}") from exc
         return item_detail(matched.id, request)
@@ -211,7 +192,10 @@ def build_library_admin_router(
     def unmatch_item(item_id: int, request: Request) -> BaseModel:
         """Back to `unmatched`, with the parsed title and fallback key."""
         item_or_404(item_id)
-        cleared = _metadata().clear_match(db, item_id)
+        try:
+            cleared = metadata.clear_match(db, item_id)
+        except metadata.MatchError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         return item_detail(cleared.id, request)
 
     # -- folders ------------------------------------------------------------------

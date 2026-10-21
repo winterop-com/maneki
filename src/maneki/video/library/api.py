@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from maneki.video.library.api_admin import build_library_admin_router
 from maneki.video.library.artwork import ARTWORK_WIDTHS, ArtworkSize, artwork_path
 from maneki.video.library.config import LibrarySettings, artwork_dir
 from maneki.video.library.db import LibraryDB
@@ -461,7 +462,7 @@ def build_library_router(
     current_user: Callable[[Request], str],
     settings_provider: Callable[[], LibrarySettings] | None = None,
 ) -> APIRouter:
-    """The stage 4 library routes, to mount under the video app's `/api/library`.
+    """The library routes, admin ones included (`api_admin`), to mount under the video app's `/api/library`.
 
     The callables are the video app's own: the HLS pipeline's response, the
     media-token query its manifests stamp on segments, its subtitle helpers,
@@ -559,13 +560,16 @@ def build_library_router(
         """Distinct genres of the movies or the series."""
         return db.genres(ItemKind(kind))
 
-    @router.get("/items/{item_id}")
-    def item_detail(item_id: int, request: Request) -> ItemDetail:
-        """A movie, series, season or episode with credits, sources (default first) and progress."""
+    def detail(item_id: int, request: Request) -> ItemDetail:
         data = db.item_detail(item_id, user=current_user(request))
         if data is None:
             raise HTTPException(status_code=404, detail=f"library item {item_id} not found")
         return item_detail_view(data)
+
+    @router.get("/items/{item_id}")
+    def item_detail(item_id: int, request: Request) -> ItemDetail:
+        """A movie, series, season or episode with credits, sources (default first) and progress."""
+        return detail(item_id, request)
 
     @router.get("/series/{series_id}/seasons")
     def seasons(series_id: int, request: Request) -> list[SeasonCard]:
@@ -700,9 +704,19 @@ def build_library_router(
 
     @router.post("/scan", status_code=202)
     def scan(request: Request, full: bool = False) -> ScanStarted:
-        """Start a rescan of every folder (admin); `started` is false while one is running."""
+        """Rescan every folder (admin); while a scan runs, one more run is queued after it."""
         if not is_admin(request):
             raise HTTPException(status_code=403, detail="only an admin can rescan the library")
         return ScanStarted(started=job.request_scan(full))
 
+    # Fix match, folders and remove missing; every route there is admin only.
+    router.include_router(
+        build_library_admin_router(
+            db=db,
+            settings_provider=settings,
+            job_request_scan=job.request_scan,
+            is_admin=is_admin,
+            item_detail=detail,
+        )
+    )
     return router

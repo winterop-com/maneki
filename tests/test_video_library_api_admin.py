@@ -1,15 +1,14 @@
 """Library admin routes: fix match, folders (writing `maneki.toml`), remove missing, admin-only access.
 
-`metadata` and `scanner` belong to other stages; the router resolves them when a
-route runs, so these tests install fake modules under their import names.
+The provider and filesystem side (`metadata.search_candidates` / `apply_match` /
+`clear_match`, `scanner.sync_folders`) is replaced with recording stand-ins that
+follow the contract; `metadata.MatchError` stays the real one.
 """
 
 from __future__ import annotations
 
 import os
-import sys
 import tomllib
-import types
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +19,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ConfigDict
 
 from maneki.settings import Settings, get_settings, reset_settings_cache
+from maneki.video.library import metadata, scanner
 from maneki.video.library.api_admin import build_library_admin_router
 from maneki.video.library.config import LibrarySettings
 from maneki.video.library.db import LibraryDB
@@ -32,7 +32,7 @@ from maneki.video.library.models import (
     MatchState,
     SourceState,
 )
-from maneki.video.library.providers.models import MatchCandidate, ProviderError
+from maneki.video.library.providers.models import MatchCandidate, ProviderAuthError, ProviderError
 
 BASE = "/video/api/library"
 ADMIN = {"x-test-user": "admin"}
@@ -123,13 +123,9 @@ def h(tmp_path: Path, config: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
             db.upsert_folder(folder.path, folder.type)
         return db.list_folders()
 
-    metadata = types.ModuleType("maneki.video.library.metadata")
     for fn in (search_candidates, apply_match, clear_match):
-        setattr(metadata, fn.__name__, fn)
-    scanner = types.ModuleType("maneki.video.library.scanner")
-    scanner.__dict__["sync_folders"] = sync_folders
-    monkeypatch.setitem(sys.modules, "maneki.video.library.metadata", metadata)
-    monkeypatch.setitem(sys.modules, "maneki.video.library.scanner", scanner)
+        monkeypatch.setattr(metadata, fn.__name__, fn)
+    monkeypatch.setattr(scanner, "sync_folders", sync_folders)
 
     def item_detail(item_id: int, request: Request) -> BaseModel:
         item = db.get_item(item_id)
@@ -333,6 +329,28 @@ def test_unmatch_returns_detail_back_to_unmatched(h: Harness) -> None:
     assert r.json()["match_state"] == "unmatched" and r.json()["tmdb_id"] is None
     assert h.calls.cleared == [movie.id]
     assert h.client.delete(f"{BASE}/items/99999/match", headers=ADMIN).status_code == 404
+
+
+def test_match_errors_map_to_422_and_provider_errors_to_502(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = h.db.upsert_folder(_dir(h, "Movies"), FolderType.MOVIES)
+    movie = _movie(h, folder, "Matrix")
+    raised: list[Exception] = []
+
+    def failing(*args: object, **kwargs: object) -> Item:
+        raise raised[-1]
+
+    monkeypatch.setattr(metadata, "apply_match", failing)
+    monkeypatch.setattr(metadata, "clear_match", failing)
+    body = {"provider": "tmdb", "provider_id": 424242}
+
+    raised.append(metadata.MatchError("tmdb has no movie 424242"))
+    r = h.client.post(f"{BASE}/items/{movie.id}/match", json=body, headers=ADMIN)
+    assert (r.status_code, r.json()["detail"]) == (422, "tmdb has no movie 424242")
+    assert h.client.delete(f"{BASE}/items/{movie.id}/match", headers=ADMIN).status_code == 422
+
+    raised.append(ProviderAuthError("tmdb rejected the API key"))
+    r = h.client.post(f"{BASE}/items/{movie.id}/match", json=body, headers=ADMIN)
+    assert r.status_code == 502 and "rejected the API key" in r.json()["detail"]
 
 
 # -- folders ----------------------------------------------------------------------
