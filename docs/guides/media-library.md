@@ -55,6 +55,7 @@ Movies/
 - One folder per movie, named `Title (Year)`. The folder wins when the file name says little (`movie.mkv`, `title_t00.mkv`, an obfuscated release name).
 - The year matters: two movies with the same title and no year group together until a provider match tells them apart.
 - `{tmdb-603}` / `[imdbid-tt0133093]` tags in names are ignored for the title.
+- A folder holding several movies (`007.James.Bond.Complete.Set.1962-2015`, `Alien Quadrilogy`, `Box Set`, a year range) never names the movie inside; the file name or the movie's own subfolder does.
 
 ### Series
 
@@ -69,11 +70,23 @@ TV/
       Severance.S00E01.mkv             # "Specials" and "Season 00" are season 0
 ```
 
-- The first folder under the library folder is the series; its name (and year) wins over the file names, so every file of a show lands on the same series.
+- The first folder under the library folder (skipping bucket folders, see below) is the series; its name (and year) wins over the file names, so every file of a show lands on the same series.
 - The season comes from the file (`S01E02`), else from the season folder (`Season 1`, `Series 1`, `S1`).
 - A library folder can also be one show: `TV/Season 01/S01E02.mkv` uses the library folder name as the series.
 - Episodes numbered without a season (`One Piece - 1071.mkv`) are placed in season 1.
 - A file in a series folder with no episode number is **not indexed**; the scan lists it under errors so you can rename it.
+
+### Bucket folders
+
+A library sorted into alphabetical buckets works as is:
+
+```
+MOVIES/0-9/28 Years Later (2025)/28.Years.Later.2025.1080p.mkv
+MOVIES/A/Anaconda 2025 1080p WEB-DL.mkv
+SERIES/F/Fallout 2024/Season 2/Fallout.2024.S02E03.mkv
+```
+
+A folder named with one letter or digit, `#`, `_`, or a range (`0-9`, `A-C`) is a bucket: it never names a movie or a show and is skipped when the series folder is looked for (`SERIES/F/Fallout 2024` above). A file loose in a bucket takes its title from its own name, and generic sidecars in a bucket (`movie.nfo`, `poster.jpg`, `tvshow.nfo`) belong to no title.
 
 ### Skipped
 
@@ -83,8 +96,8 @@ Hidden files and folders (dot names, including `.Trashes` and macOS `._` stubs),
 
 Kodi `.nfo` files are read, never written:
 
-- Movie: `<name>.nfo`, else `movie.nfo`, next to the file.
-- Series: `tvshow.nfo` in the series folder (or a season folder).
+- Movie: `<name>.nfo`, else `<name>.<ext>.nfo` (`Movie.mkv.nfo`), else `movie.nfo`, next to the file. A scene release `.nfo` that is not XML still pins the movie when it holds an IMDb or TMDB URL.
+- Series: `tvshow.nfo` in the series folder (or a season folder), never in a bucket above it.
 - Episode: `<name>.nfo` next to the file (a multi-episode file may hold several `<episodedetails>`).
 
 A provider id in an `.nfo` (`<uniqueid type="tmdb|tvdb|imdb">`, the legacy id tags, or a provider URL) pins the item: it is matched by that id and marked `nfo`, and online matching never replaces it. Titles, year, plot, genres and rating from the `.nfo` are used for the item as well.
@@ -120,7 +133,7 @@ After the files are indexed, new movies and series are matched online:
 - Movies against [TMDB](https://www.themoviedb.org/), series against [TheTVDB](https://thetvdb.com/) (v4). Seasons and episodes get their names, plots, air dates and stills from the series' TVDB record; no season or episode is created that has no file.
 - An item pinned by an `.nfo` id is fetched by that id and never searched; the text of the `.nfo` wins over the provider's.
 - Anything else is searched by its parsed title and year. Only the top result is taken, and only when its title (or original title) equals the parsed one, ignoring case, punctuation, a leading article and `&`/`and`, and the years are at most one apart. Otherwise the item stays *unmatched* on its parsed title and is searched again after a week.
-- Posters, backdrops, season posters and episode stills are stored once, resized, under `<data_dir>/artwork/`. Art next to the files (`poster.jpg`, `folder.jpg`, `fanart.jpg`, `<name>-poster.jpg`, `season01-poster.jpg`, `<name>-thumb.jpg`, ...) wins over the provider's.
+- Posters, backdrops, season posters and episode stills are stored once, resized, under `<data_dir>/artwork/`. Art next to the files (`poster.jpg`, `folder.jpg`, `fanart.jpg`, `<name>-poster.jpg`, `season01-poster.jpg`, `<name>-thumb.jpg`, ...) wins over the provider's. A movie's `<name>.jpg` beside `<name>.mkv` (as release folders ship it) is its poster when no Kodi name is there.
 - Without keys nothing is fetched: titles come from file and folder names and `.nfo` files, and local art is still used. A provider that is offline or answers with errors is skipped for the run and tried again on the next one.
 
 `maneki library scan` matches after scanning; the server matches after each of its scans.
