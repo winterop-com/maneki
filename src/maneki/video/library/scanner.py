@@ -17,6 +17,8 @@ One pass over a folder:
    `parse_movie` and the movie `.nfo`, series folders through `parse_episode`,
    `tvshow.nfo` and the episode `.nfo` (one link per episode of a
    multi-episode file). An `.nfo` provider id pins the item (`match_state = nfo`).
+   A source still linked to items of the other kind (the folder changed type)
+   is unlinked, the items left empty are deleted, and it is resolved again.
 6. Sources of the folder not seen in this pass become `missing`.
 
 Hashing and ffprobe run in a small thread pool outside any transaction; the
@@ -102,6 +104,7 @@ class ScanReport(BaseModel):
     reattached: int = 0
     missing: int = 0
     unchanged: int = 0
+    relinked: int = 0  # sources moved to items of the folder's new type
     errors: list[str] = Field(default_factory=list)
     duration_s: float = 0.0
 
@@ -317,6 +320,7 @@ class _Scan:
         self.changed = 0
         self.reattached = 0
         self.unchanged = 0
+        self.relinked = 0
         self.done = 0
         self.total = 0
         self.claimed: set[int] = set()  # sources re-attached in this pass
@@ -339,9 +343,25 @@ class _Scan:
         return True
 
     def link_items(self, file: _DiskFile, source: Source) -> None:
-        """Resolve items for a source that has none yet (its own savepoint: the source row stays either way)."""
-        if not self.db.source_items(source.id):
+        """Resolve items for a source that has none yet (its own savepoint: the source row stays either way).
+
+        A source linked to items of the other kind (its folder changed type from
+        movies to series or back) is unlinked first, the items left without any
+        source are deleted, and the source is resolved again for this folder.
+        """
+        linked = self.db.source_items(source.id)
+        fits = ItemKind.MOVIE if self.folder.type is FolderType.MOVIES else ItemKind.EPISODE
+        misfits = [item.id for item in linked if item.kind is not fits]
+        if misfits:
+            self.guarded(file.rel_path, lambda: self._unlink(source, misfits))
+        if len(misfits) == len(linked):
             self.guarded(file.rel_path, lambda: self.resolve(file, source))
+
+    def _unlink(self, source: Source, item_ids: list[int]) -> None:
+        for item_id in item_ids:
+            self.db.unlink_source(item_id, source.id)
+        self.db.delete_sourceless_items(item_ids)
+        self.relinked += 1
 
     # unchanged files ------------------------------------------------------
 
@@ -632,17 +652,20 @@ def scan_folder(
         reattached=scan.reattached,
         missing=missing,
         unchanged=scan.unchanged,
+        relinked=scan.relinked,
         errors=scan.errors,
         duration_s=time.monotonic() - started,
     )
     log.info(
-        "library scan %s: %d added, %d changed, %d reattached, %d missing, %d unchanged, %d errors (%.1fs)",
+        "library scan %s: %d added, %d changed, %d reattached, %d missing, %d unchanged, %d relinked, %d errors"
+        " (%.1fs)",
         folder.path,
         report.added,
         report.changed,
         report.reattached,
         report.missing,
         report.unchanged,
+        report.relinked,
         len(report.errors),
         report.duration_s,
     )

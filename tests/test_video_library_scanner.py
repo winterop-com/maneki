@@ -302,6 +302,46 @@ def test_same_movie_in_two_folders_is_one_item_with_two_sources(db: LibraryDB, t
     assert matrix.match_state is MatchState.NFO
 
 
+def test_folder_type_change_moves_its_sources_to_items_of_the_new_type(
+    db: LibraryDB, tmp_path: Path, calls: Calls
+) -> None:
+    shows, movies = tmp_path / "Shows", tmp_path / "Movies"
+    e1 = _video(shows / "Severance (2022)" / "Season 01" / "Severance.S01E01.mkv")
+    _video(shows / "Severance (2022)" / "Season 01" / "Severance.S01E02.mkv")
+    _video(shows / "Heat (1995)" / "Heat.1995.mkv", "heat a")
+    _video(movies / "Heat (1995)" / "Heat.1995.720p.mkv", "heat b")
+    as_movies = _settings((shows, FolderType.MOVIES), (movies, FolderType.MOVIES))
+    scan_all(db, as_movies)
+    # Both episodes land on one "Severance" movie; Heat has a source in each folder.
+    assert sorted(m.title for m in _items(db, ItemKind.MOVIE)) == ["Heat", "Severance"]
+    heat = next(m for m in _items(db, ItemKind.MOVIE) if m.title == "Heat")
+    e1_source = _source_at(db, shows, e1.relative_to(shows).as_posix())
+    db.put_progress("alice", _linked(db, e1_source)[0], 30.0, duration_s=60.0)
+
+    as_series = _settings((shows, FolderType.SERIES), (movies, FolderType.MOVIES))
+    reports = scan_all(db, as_series, full=True)
+
+    shows_report = next(r for r in reports if r.folder_id == _folder(db, shows).id)
+    assert shows_report.relinked == 3
+    assert any("Heat.1995.mkv: no season or episode number" in e for e in shows_report.errors)
+    # Movies left without a source are gone (their progress with them); Heat keeps its other copy.
+    assert [m.id for m in _items(db, ItemKind.MOVIE)] == [heat.id]
+    assert [s.rel_path for s in db.item_sources(heat.id)] == ["Heat (1995)/Heat.1995.720p.mkv"]
+    (series,) = _items(db, ItemKind.SERIES)
+    assert series.title == "Severance"
+    (episode,) = [db.get_item(i) for i in _linked(db, e1_source)]
+    assert episode is not None and (episode.kind, episode.episode_no) == (ItemKind.EPISODE, 1)
+    assert db.get_progress("alice", episode.id) is None
+
+    # Back to movies with an incremental scan: unchanged files are re-resolved too.
+    reports = scan_all(db, as_movies)
+    assert next(r for r in reports if r.folder_id == _folder(db, shows).id).relinked == 2
+    assert _items(db, ItemKind.SERIES) == [] and db.children(series.id) == []
+    assert sorted(m.title for m in _items(db, ItemKind.MOVIE)) == ["Heat", "Severance"]
+    assert [item.kind for item in db.source_items(e1_source)] == [ItemKind.MOVIE]
+    assert len(db.item_sources(heat.id)) == 2  # the Shows copy found its movie again
+
+
 def test_changed_file_is_hashed_and_probed_again(db: LibraryDB, tmp_path: Path, calls: Calls) -> None:
     movies = tmp_path / "Movies"
     movie = _video(movies / "Heat.1995.mkv")
