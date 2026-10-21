@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<tvshow>
+    <title>Friends</title>
+    <originaltitle>Friends</originaltitle>
+    <ratings>
+        <rating name="tvdb" max="10" default="true">
+            <value>8.9</value>
+        </rating>
+    </ratings>
+    <season>10</season>
+    <episode>236</episode>
+    <plot>The misadventures of a group of friends as they navigate the pitfalls of work, life and love in Manhattan.</plot>
+    <uniqueid type="tvdb" default="true">79168</uniqueid>
+    <uniqueid type="tmdb">1668</uniqueid>
+    <uniqueid type="imdb">tt0108778</uniqueid>
+    <genre>Comedy</genre>
+    <genre>Romance</genre>
+    <premiered>1994-09-22</premiered>
+    <episodeguide>{"tvdb": "79168", "tmdb": "1668", "imdb": "tt0108778"}</episodeguide>
+</tvshow>

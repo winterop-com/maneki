@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
+<episodedetails>
+    <title>The One Where Monica Gets a Roommate</title>
+    <showtitle>Friends</showtitle>
+    <season>1</season>
+    <episode>1</episode>
+    <plot>Monica and the gang introduce Rachel to the real world.</plot>
+    <uniqueid type="tvdb" default="true">303821</uniqueid>
+    <uniqueid type="imdb">tt0583459</uniqueid>
+    <aired>1994-09-22</aired>
+    <rating>8.3</rating>
+</episodedetails>

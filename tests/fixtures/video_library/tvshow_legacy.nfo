@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tvshow>
+  <title>The Wire</title>
+  <year>2002</year>
+  <episodeguide>
+    <url cache="79126-en.xml">http://thetvdb.com/api/1D62F2F90030C444/series/79126/all/en.zip</url>
+  </episodeguide>
+  <genre>Crime|Drama</genre>
+</tvshow>
