@@ -12,7 +12,8 @@ Resolution precedence (highest first):
 
 Every flat `MANEKI_*` env var shipped to date keeps working — `MANEKI_FFMPEG`,
 `MANEKI_FFPROBE`, `MANEKI_HWENC[_BITRATE/_MAXRATE/_BUFSIZE]`, `MANEKI_VAAPI_DEVICE`,
-`MANEKI_LOG_LEVEL/_FORMAT`, `MANEKI_ACOUSTID_KEY`, plus the nested
+`MANEKI_LOG_LEVEL/_FORMAT`, `MANEKI_ACOUSTID_KEY`, `MANEKI_TMDB_API_KEY`,
+`MANEKI_TVDB_API_KEY`, `MANEKI_TVDB_PIN`, `MANEKI_LIBRARY_DATA_DIR`, plus the nested
 `MANEKI_SERVER__USERNAME` form — they map onto the matching section field here.
 
 The hot, low-level modules (`maneki.ffmpeg`, `video.serve.encoders`) deliberately
@@ -31,8 +32,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic.fields import FieldInfo
 from pydantic_settings import (
     BaseSettings,
+    EnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     TomlConfigSettingsSource,
@@ -40,10 +43,13 @@ from pydantic_settings import (
 
 # Reuse the existing value models so there's exactly one definition of each.
 from maneki.audio.config import AcoustIDSection, ServerSection, config_dir, config_path, legacy_serve_path
+from maneki.video.library.config import FolderConfig, LibrarySettings, library_data_dir
 
 __all__ = [
     "AcoustIDSection",
+    "FolderConfig",
     "LibrariesSection",
+    "LibrarySettings",
     "LoggingSection",
     "MediaSection",
     "ServerSection",
@@ -54,6 +60,7 @@ __all__ = [
     "get_settings",
     "legacy_serve_path",
     "reset_settings_cache",
+    "write_library_folders",
 ]
 
 
@@ -152,6 +159,27 @@ _LOG_ENV: dict[str, str] = {
     "MANEKI_LOG_LEVEL": "level",
     "MANEKI_LOG_FORMAT": "format",
 }
+_LIBRARY_ENV: dict[str, str] = {
+    "MANEKI_TMDB_API_KEY": "tmdb_api_key",
+    "MANEKI_TVDB_API_KEY": "tvdb_api_key",
+    "MANEKI_TVDB_PIN": "tvdb_pin",
+    "MANEKI_LIBRARY_DATA_DIR": "data_dir",
+}
+
+
+class _EnvSource(EnvSettingsSource):
+    """The env source, minus the whole-section `MANEKI_LIBRARY` value.
+
+    `MANEKI_LIBRARY` is the library *root* every CLI command reads, a plain path;
+    as the value of the `library` section it would fail to parse as JSON and break
+    every settings read. Nested `MANEKI_LIBRARY__*` keys and the flat overlay still apply.
+    """
+
+    def get_field_value(self, field: FieldInfo, field_name: str) -> tuple[object, str, bool]:
+        value, key, is_complex = super().get_field_value(field, field_name)
+        if field_name == "library":
+            return None, key, is_complex
+        return value, key, is_complex
 
 
 # ---------------------------------------------------------------------------
@@ -175,6 +203,7 @@ class Settings(BaseSettings):
     acoustid: AcoustIDSection = Field(default_factory=AcoustIDSection)
     media: MediaSection = Field(default_factory=MediaSection)
     logging: LoggingSection = Field(default_factory=LoggingSection)
+    library: LibrarySettings = Field(default_factory=LibrarySettings)
 
     @classmethod
     def settings_customise_sources(
@@ -186,7 +215,7 @@ class Settings(BaseSettings):
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         """Init kwargs > env > TOML > file secrets (TOML between env and secrets)."""
-        return (init_settings, env_settings, TomlConfigSettingsSource(settings_cls), file_secret_settings)
+        return (init_settings, _EnvSource(settings_cls), TomlConfigSettingsSource(settings_cls), file_secret_settings)
 
     # -- derived user helpers ------------------------------------------------
 
@@ -213,9 +242,10 @@ class Settings(BaseSettings):
 
 
 def _overlay_flat_env(settings: Settings) -> Settings:
-    """Apply the flat `MANEKI_*` overrides for media/logging/acoustid (env wins)."""
+    """Apply the flat `MANEKI_*` overrides for media/logging/acoustid/library (env wins)."""
     media_over = {field: os.environ[env] for env, field in _MEDIA_ENV.items() if env in os.environ}
     log_over = {field: os.environ[env] for env, field in _LOG_ENV.items() if env in os.environ}
+    library_over = {field: os.environ[env] for env, field in _LIBRARY_ENV.items() if env in os.environ}
     acoustid_key = os.environ.get("MANEKI_ACOUSTID_KEY")
 
     update: dict[str, object] = {}
@@ -225,6 +255,9 @@ def _overlay_flat_env(settings: Settings) -> Settings:
         update["logging"] = settings.logging.model_copy(update=log_over)
     if acoustid_key:
         update["acoustid"] = settings.acoustid.model_copy(update={"api_key": acoustid_key})
+    if library_over:
+        # Validated rather than copied so `MANEKI_LIBRARY_DATA_DIR=~/x` is expanded like TOML.
+        update["library"] = LibrarySettings.model_validate({**settings.library.model_dump(), **library_over})
     return settings.model_copy(update=update) if update else settings
 
 
@@ -273,6 +306,11 @@ def _mask(value: str | None) -> str:
     return "'****'"
 
 
+def _key_state(value: str | None) -> str:
+    """Say whether a provider key is configured, never what it is."""
+    return "set" if value else "not set"
+
+
 def render_settings_summary(s: Settings) -> str:
     """Format the resolved settings for `maneki config show` (secrets masked)."""
     lines: list[str] = []
@@ -297,6 +335,16 @@ def render_settings_summary(s: Settings) -> str:
     lines.append("")
     lines.append("[logging]")
     lines.append(f"  level = {s.logging.level!r}   format = {s.logging.format!r}")
+    lines.append("")
+    lines.append("[library]")
+    lines.append(f"  data_dir = {library_data_dir(s.library)}")
+    lines.append(f"  tmdb_api_key: {_key_state(s.library.tmdb_api_key)}")
+    lines.append(f"  tvdb_api_key: {_key_state(s.library.tvdb_api_key)}")
+    lines.append(f"  tvdb_pin: {_key_state(s.library.tvdb_pin)}")
+    lines.append(f"  folders ({len(s.library.folders)}):")
+    lines.extend(f"    - {f.type.value:<7} {f.path}" for f in s.library.folders)
+    if not s.library.folders:
+        lines.append("    (none: the movie and series library is off)")
     lines.append("")
     lines.append(f"file: {config_path()}")
     lines.append(f"  exists: {config_path().exists()}")
@@ -373,6 +421,26 @@ password = "admin"
 # [logging]
 # level = "INFO"           # DEBUG | INFO | WARNING | ERROR
 # format = "pretty"        # pretty | json
+
+# --- Movie and series library -----------------------------------------------
+# Folders indexed into the library DB, each typed "movies" or "series"; nothing
+# outside them is indexed. Distinct from [libraries] above. Metadata keys are
+# optional: without them titles come from file names and .nfo sidecars, with no
+# online artwork. TVDB v4 user keys also need the subscriber PIN. Env overrides:
+# MANEKI_TMDB_API_KEY, MANEKI_TVDB_API_KEY, MANEKI_TVDB_PIN, MANEKI_LIBRARY_DATA_DIR.
+# [library]
+# tmdb_api_key = "..."
+# tvdb_api_key = "..."
+# tvdb_pin = "..."
+# data_dir = "~/.local/share/maneki"     # holds library.db + artwork/
+#
+# [[library.folders]]
+# path = "/Volumes/media/Movies"
+# type = "movies"
+#
+# [[library.folders]]
+# path = "/Volumes/media/TV"
+# type = "series"
 """
 
 
@@ -406,6 +474,43 @@ def write_users(users: list[UserAccount]) -> Path:
         text = f"{text}\n\n{blocks}\n" if text else f"{blocks}\n"
     elif text:
         text += "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    reset_settings_cache()
+    return path
+
+
+# Matches one `[[library.folders]]` block: the header + the `key = value` lines
+# under it, stopping at the next table header or comment line, so section
+# comments that follow the block are kept.
+_LIBRARY_FOLDERS_BLOCK_RE = re.compile(r"(?m)^\[\[library\.folders\]\][ \t]*(?:#.*)?\n(?:^(?![ \t]*[\[#]).*\n?)*")
+
+
+def write_library_folders(folders: list[FolderConfig]) -> Path:
+    """Rewrite the `[[library.folders]]` blocks in `maneki.toml`, preserving everything else.
+
+    Same approach as `write_users`: strip the existing blocks, append fresh ones.
+    Raises `ValueError` (file untouched) when the result would not load, e.g. the
+    folders are written inline as `folders = [...]` under `[library]`, or two
+    entries share a path. Drops the settings cache.
+    """
+    from maneki.audio import _toml_dump
+
+    LibrarySettings(folders=folders)  # duplicate paths raise here
+    path = config_path()
+    original = path.read_text(encoding="utf-8") if path.exists() else ""
+    text = _LIBRARY_FOLDERS_BLOCK_RE.sub("", original).rstrip()
+    blocks = "\n\n".join(
+        "[[library.folders]]\n" + _toml_dump.dumps({"path": str(f.path), "type": f.type.value}).strip() for f in folders
+    )
+    if blocks:
+        text = f"{text}\n\n{blocks}\n" if text else f"{blocks}\n"
+    elif text:
+        text += "\n"
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"cannot write [[library.folders]] into {path}: {exc}") from exc
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     reset_settings_cache()
