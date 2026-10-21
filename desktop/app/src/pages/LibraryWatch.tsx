@@ -11,20 +11,19 @@ import { library } from '@/lib/api'
 import { inDesktopShell } from '@/lib/desktop'
 import { clock } from '@/lib/format'
 import { episodeCode, idOf, itemHref, libraryWatchHref, playRefusal, sourceFormat } from '@/lib/library'
-import { diagnoseFailure, openPlayback, type Playback } from '@/lib/library-playback'
+import { diagnoseFailure, openPlayback, playbackReporter, type Playback } from '@/lib/library-playback'
 import { claimMediaSession } from '@/lib/media-session'
 import { claimMuteKey, claimStageKey, claimTransport, claimVolumeKeys } from '@/lib/screen-keys'
 import { clearScreenStatus, setScreenStatus } from '@/lib/screen-status'
 import { seeks, type FocusedField } from '@/lib/shortcuts'
 import type { LibrarySourceView, VideoSubtitleTrack } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { keepsPlace, preferredSubtitles, subtitleLabel } from '@/lib/video'
+import { preferredSubtitles, subtitleLabel } from '@/lib/video'
 import { autoplayNext } from '@/lib/watching'
 import { FULLSCREEN_LABEL, LEAVE_FULLSCREEN_LABEL, UpNext } from '@/pages/Watch'
 
-/** How often the playhead is read, and how far it moves before the server is told: the WatchPage's. */
+/** How often the playhead is read: the WatchPage's. */
 const TICK_MS = 1000
-const SAVE_EVERY_S = 10
 
 /** Ticks of a playhead stuck while playing before the source is asked whether it is still there. */
 const STALL_CHECK_TICKS = 8
@@ -71,12 +70,8 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
 
     // Where to open: the saved place at first, and wherever the last source stopped after a switch.
     const openAt = useRef(0)
-    // Where the playhead was last read, and the player whose start has already been applied.
-    const at = useRef(0)
+    // The player whose start has already been applied.
     const applied = useRef<VideoHandle | null>(null)
-    const moved = useRef(false)
-    const savedAt = useRef(0)
-    const paused = useRef(true)
 
     useEffect(() => {
         let live = true
@@ -84,7 +79,6 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
             (opened) => {
                 if (!live) return
                 openAt.current = opened.resumeS
-                at.current = opened.resumeS
                 setPlayback(opened)
                 setSource(opened.source)
             },
@@ -121,6 +115,14 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
         setHandle(next)
     }, [])
 
+    const detail = playback?.detail ?? null
+    const durationS = source?.duration_s ?? detail?.runtime_s ?? null
+    // What the server is told about this source; a switch of source is a new one.
+    const reporter = useMemo(
+        () => (sourceId === null ? null : playbackReporter(itemId, sourceId, durationS)),
+        [durationS, itemId, sourceId],
+    )
+
     /**
      * Open where the viewer is: the saved place first, wherever the last source stopped after a
      * switch. Keyed on the handle rather than on the source, because a switch renders the new
@@ -131,29 +133,8 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
         applied.current = handle
         if (openAt.current <= 0) return
         handle.seekTo(openAt.current)
-        moved.current = true
-        at.current = openAt.current
-    }, [handle])
-
-    const detail = playback?.detail ?? null
-    const durationS = source?.duration_s ?? detail?.runtime_s ?? null
-    const save = useCallback(
-        (positionS: number, finished = false) => {
-            if (sourceId === null || !keepsPlace(positionS, finished, moved.current)) return
-            savedAt.current = positionS
-            // The contract's body has no `finished`: the end is reported as the whole length.
-            library
-                .saveProgress(itemId, {
-                    position_s: finished && durationS !== null ? durationS : positionS,
-                    duration_s: durationS,
-                    source_id: sourceId,
-                })
-                .catch(() => {
-                    // A lost report is one the next tick makes again.
-                })
-        },
-        [durationS, itemId, sourceId],
-    )
+        reporter?.resumed(openAt.current)
+    }, [handle, reporter])
 
     /**
      * Whether the source is still there, asked when the player fails and when it stops moving.
@@ -176,46 +157,51 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
 
     useEffect(() => {
         let stuck = 0
+        let last = reporter?.position() ?? 0
         const tick = setInterval(() => {
             const reading = player.current?.sample() ?? null
             if (reading === null) return
             const now = player.current?.positionS() ?? 0
-            stuck = !reading.paused && reading.readyState < 3 && now === at.current ? stuck + 1 : 0
+            stuck = !reading.paused && reading.readyState < 3 && now === last ? stuck + 1 : 0
             if (stuck === STALL_CHECK_TICKS) checkSource()
-            at.current = now
-            if (now > 0) moved.current = true
-            if (reading.paused && !paused.current) save(now)
-            paused.current = reading.paused
-            if (!reading.paused && Math.abs(now - savedAt.current) >= SAVE_EVERY_S) save(now)
+            last = now
+            reporter?.tick(now, reading.paused)
         }, TICK_MS)
         return () => {
             clearInterval(tick)
         }
-    }, [checkSource, save])
+    }, [checkSource, reporter])
 
+    // Leaving -- the tab, the screen, or this source for another copy -- keeps the place and stops
+    // the transcode, as the folder browser's player does.
     useEffect(() => {
-        const keep = (): void => save(at.current)
-        window.addEventListener('pagehide', keep)
+        if (reporter === null) return
+        const leave = (): void => reporter.left()
+        window.addEventListener('pagehide', leave)
         return () => {
-            window.removeEventListener('pagehide', keep)
-            keep()
+            window.removeEventListener('pagehide', leave)
+            leave()
         }
-    }, [save])
+    }, [reporter])
+
+    const onPause = useCallback(() => {
+        reporter?.paused()
+    }, [reporter])
 
     const onEnded = useCallback(() => {
-        save(at.current, true)
+        reporter?.ended()
         setEnded(true)
-    }, [save])
+    }, [reporter])
 
     const switchTo = useCallback(
         (next: LibrarySourceView) => {
-            save(at.current)
-            openAt.current = at.current
+            // The source this replaces reports where it stopped as it goes; see the leaving effect.
+            openAt.current = reporter?.position() ?? 0
             setDisconnect(null)
             setSource(next)
             setParams({ source: String(next.id) }, { replace: true })
         },
-        [save, setParams],
+        [reporter, setParams],
     )
 
     const onFilled = useCallback((on: boolean) => {
@@ -401,6 +387,7 @@ function LibraryWatch({ itemId, requested }: { itemId: number; requested: number
                         subtitles={subtitles}
                         autoplay
                         onEnded={onEnded}
+                        onPause={onPause}
                         onError={checkSource}
                         onFullscreenChange={onFilled}
                         onReady={onReady}

@@ -417,6 +417,8 @@ export interface LibraryPlace {
     position_s: number
     duration_s: number | null
     source_id: number
+    /** Said only at the end of playback; left out, the server decides from the tail. */
+    finished?: boolean
 }
 
 /**
@@ -452,9 +454,25 @@ export const library = {
                 position_s: tenths(place.position_s),
                 duration_s: place.duration_s === null ? null : tenths(place.duration_s),
                 source_id: place.source_id,
+                finished: place.finished,
             },
             true,
         ),
+    /**
+     * Drop whatever the server is still transcoding ahead of this source; the folder browser's
+     * `video.cancelSession`, and best effort for the same reasons.
+     */
+    cancelSession: (sourceId: number): void => {
+        try {
+            void fetch(url(`${videoMount}/library/sources/${String(sourceId)}/session`), {
+                method: 'DELETE',
+                keepalive: true,
+                headers: session.token ? { authorization: `Bearer ${session.token}` } : undefined,
+            }).catch(() => undefined)
+        } catch {
+            // Nothing on this side is improved by knowing the cancel did not land.
+        }
+    },
     subtitles: (sourceId: number): Promise<VideoSubtitleTrack[]> =>
         request(`${videoMount}/library/sources/${String(sourceId)}/subtitles`),
     hlsUrl: (sourceId: number): string =>
