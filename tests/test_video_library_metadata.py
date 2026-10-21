@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -487,7 +488,8 @@ def test_clear_match_restores_the_scanned_state(
     enrich_pending(db, settings)
     assert _get(db, item.id).title == "The Matrix"
 
-    cleared = clear_match(db, item.id)
+    stamp = time.time()
+    cleared = clear_match(db, item.id, now=stamp)
 
     assert (cleared.title, cleared.year, cleared.fallback_key) == ("Matrix", 2000, "movie:matrix:2000")
     assert cleared.match_state is MatchState.UNMATCHED
@@ -499,8 +501,15 @@ def test_clear_match_restores_the_scanned_state(
         None,
     )
     assert db.item_credits(item.id) == [] and db.search("fishburne").movies == []
-    assert db.enrich_marks(item.id) == (None, None)
-    assert [i.id for i in db.metadata_pending(ItemKind.MOVIE, retry_before=0.0)] == [item.id]
+    # The unmatch sticks: stamped as a lookup that found nothing, so the next run does not
+    # search it again and re-accept the same hit; only after the retry interval.
+    assert db.enrich_marks(item.id) == (stamp, None)
+    assert db.metadata_pending(ItemKind.MOVIE, retry_before=stamp) == []
+    assert [i.id for i in db.metadata_pending(ItemKind.MOVIE, retry_before=stamp + 1)] == [item.id]
+    searches = len(providers.api_calls("api.themoviedb.org/3/search"))
+    enrich_pending(db, settings)
+    assert _get(db, item.id).match_state is MatchState.UNMATCHED and _get(db, item.id).title == "Matrix"
+    assert len(providers.api_calls("api.themoviedb.org/3/search")) == searches
 
 
 # -- series ---------------------------------------------------------------------

@@ -726,12 +726,14 @@ def apply_match(
     return result
 
 
-def clear_match(db: LibraryDB, item_id: int) -> Item:
+def clear_match(db: LibraryDB, item_id: int, *, now: float | None = None) -> Item:
     """Back to `unmatched`: parsed title, year and fallback key, no provider ids, metadata, credits or artwork.
 
-    Seasons and episodes of a series go back to their scanned names. The item
-    then behaves as freshly scanned: the next `enrich_pending` looks it up
-    again (local art included). Raises `MatchError` for an unknown item or a
+    Seasons and episodes of a series go back to their scanned names. The item's
+    `metadata_attempted_at` is stamped `now`, as if a lookup had found nothing:
+    `enrich_pending` does not search it again (and re-accept the same wrong hit)
+    until `RETRY_UNMATCHED_S` has passed; a manual match pins it at any time.
+    Local art is looked for again. Raises `MatchError` for an unknown item or a
     season or episode.
     """
     item = db.get_item(item_id)
@@ -797,6 +799,7 @@ def clear_match(db: LibraryDB, item_id: int) -> Item:
             _reset_episode(db, episode, paths)
             touched.append(episode.id)
     db.set_metadata_attempted(touched, None)
+    db.set_metadata_attempted([item.id], time.time() if now is None else now)
     db.set_art_checked(touched, None)
     result = db.get_item(item.id)
     assert result is not None
