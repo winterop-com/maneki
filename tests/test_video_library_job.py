@@ -234,6 +234,10 @@ async def test_a_change_in_a_watched_folder_scans_only_that_folder(
     try:
         await _until(lambda: not job.status().running and len(job._watchers) == 1)
         [folder] = db.list_folders()
+        # macOS FSEvents can deliver the write above after the watcher starts; let it settle first.
+        await asyncio.sleep(0.4)
+        await _until(lambda: not job.status().running)
+        fakes.folder_scans.clear()
         # Playback only reads the file (every HLS segment opens it): no rescan for that.
         playing.read_bytes()
         await asyncio.sleep(0.4)

@@ -130,7 +130,7 @@ def _progress_to(bar: Progress, task: TaskID, label: str) -> ScanProgress:
 
 def _print_reports(console: Console, results: list[tuple[FolderConfig, ScanReport]]) -> None:
     table = Table(title="[bold]Library scan[/bold]", title_justify="left", title_style="cyan")
-    table.add_column("folder", style="cyan")
+    table.add_column("folder", style="cyan", overflow="fold")
     table.add_column("type")
     table.add_column("state")
     for name in ("added", "changed", "moved", "missing", "unchanged", "errors"):
@@ -211,7 +211,7 @@ def status_cmd(
     configured = {f.path for f in settings.folders}
     with LibraryDB.open(db_path) as db:
         table = Table(title=f"[bold]{db_path}[/bold]", title_justify="left", title_style="cyan")
-        table.add_column("folder", style="cyan")
+        table.add_column("folder", style="cyan", overflow="fold")
         table.add_column("type")
         table.add_column("state")
         table.add_column("items", justify="right")

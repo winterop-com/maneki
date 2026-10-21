@@ -15,7 +15,8 @@ from maneki.video.library.models import SourceProbe
 
 @pytest.fixture
 def runner() -> CliRunner:
-    return CliRunner()
+    # Wide enough that a long temp path (macOS /var/folders/...) stays on one table row.
+    return CliRunner(env={"COLUMNS": "400"})
 
 
 @pytest.fixture
