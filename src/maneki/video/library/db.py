@@ -64,12 +64,23 @@ SortOrder = Literal["asc", "desc"]
 
 # Current schema version. Opening an older file runs `MIGRATIONS[v]` for each
 # v from the stored version up to this one; a newer file is refused.
-SCHEMA_VERSION: Final[int] = 1
+SCHEMA_VERSION: Final[int] = 2
+
+
+def _v1_metadata_bookkeeping(conn: sqlite3.Connection) -> None:
+    """v1 -> v2: when a provider lookup last found nothing for an item, and when its local art was looked for.
+
+    `metadata.enrich_pending` uses them so a title that never matches is not
+    searched on every run and keyless runs do not re-list every media folder.
+    """
+    conn.execute("ALTER TABLE item ADD COLUMN metadata_attempted_at REAL")
+    conn.execute("ALTER TABLE item ADD COLUMN art_checked_at REAL")
+
 
 # `MIGRATIONS[v]` upgrades a version-v file to v + 1 inside the open transaction.
 # A schema bump adds a step here and raises SCHEMA_VERSION; the base schema
 # below stays at version 1 so fresh files run the same steps as old ones.
-MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {}
+MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {1: _v1_metadata_bookkeeping}
 
 # Same tuning as the video scan cache, plus the foreign keys the cascades rely
 # on and a busy timeout for a CLI scan writing beside a running server.
@@ -1209,6 +1220,77 @@ class LibraryDB:
             """,
             (item_id,),
         )
+
+    # -- metadata enrichment bookkeeping --------------------------------------
+
+    @staticmethod
+    def _descendant_where(condition: str) -> str:
+        """SQL: a season or episode `c` of the series `i` meets `condition`; both levels walk `item_parent`."""
+        return (
+            f"(EXISTS (SELECT 1 FROM item c WHERE c.parent_id = i.id AND {condition}) "
+            "OR EXISTS (SELECT 1 FROM item s JOIN item c ON c.parent_id = s.id "
+            f"WHERE s.parent_id = i.id AND {condition}))"
+        )
+
+    def metadata_pending(self, kind: ItemKind, *, retry_before: float, limit: int | None = None) -> list[Item]:
+        """Movies or series the provider pass should visit, by id.
+
+        An item is pending without metadata (unmatched, or a pinned id never
+        fetched); a series also when one of its seasons or episodes has none.
+        Items whose last lookup found nothing (`metadata_attempted_at`) wait
+        until `retry_before`.
+        """
+        waiting = (
+            "{t}.metadata_at IS NULL AND ({t}.metadata_attempted_at IS NULL OR {t}.metadata_attempted_at < :retry)"
+        )
+        with self._read() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT i.* FROM item i WHERE i.kind = :kind AND (
+                    ({waiting.format(t="i")})
+                    OR (i.metadata_at IS NOT NULL AND {self._descendant_where(waiting.format(t="c"))})
+                ) ORDER BY i.id LIMIT :limit
+                """,
+                {"kind": kind.value, "retry": retry_before, "limit": -1 if limit is None else limit},
+            ).fetchall()
+        return [_item(r) for r in rows]
+
+    def artwork_pending(self, kind: ItemKind, *, limit: int | None = None) -> list[Item]:
+        """Movies or series (or a series with a season or episode) whose local art was never looked for, by id."""
+        with self._read() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT i.* FROM item i WHERE i.kind = :kind AND (
+                    i.art_checked_at IS NULL OR {self._descendant_where("c.art_checked_at IS NULL")}
+                ) ORDER BY i.id LIMIT :limit
+                """,
+                {"kind": kind.value, "limit": -1 if limit is None else limit},
+            ).fetchall()
+        return [_item(r) for r in rows]
+
+    def set_metadata_attempted(self, item_ids: Iterable[int], at: float | None) -> None:
+        """Stamp (or with None clear) when a provider lookup last found nothing for the items."""
+        with self._tx() as conn:
+            conn.execute(
+                "UPDATE item SET metadata_attempted_at = ? WHERE id IN (SELECT value FROM json_each(?))",
+                (at, _ids_json(item_ids)),
+            )
+
+    def set_art_checked(self, item_ids: Iterable[int], at: float | None) -> None:
+        """Stamp (or with None clear) when the items' local sidecar art was last looked for."""
+        with self._tx() as conn:
+            conn.execute(
+                "UPDATE item SET art_checked_at = ? WHERE id IN (SELECT value FROM json_each(?))",
+                (at, _ids_json(item_ids)),
+            )
+
+    def enrich_marks(self, item_id: int) -> tuple[float | None, float | None]:
+        """(`metadata_attempted_at`, `art_checked_at`) of the item; (None, None) when it does not exist."""
+        with self._read() as conn:
+            row = conn.execute(
+                "SELECT metadata_attempted_at, art_checked_at FROM item WHERE id = ?", (item_id,)
+            ).fetchone()
+        return (row[0], row[1]) if row else (None, None)
 
     # -- progress -------------------------------------------------------------
 
