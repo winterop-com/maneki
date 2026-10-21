@@ -60,6 +60,14 @@ _log = logging.getLogger(__name__)
 # latency is bounded (~1 segment to transcode).
 SEG_LEN = 6.0
 
+# A tail shorter than this is folded into the segment before it. A duration a
+# few ms past a multiple of SEG_LEN (AAC priming makes 30.0 s files probe as
+# 30.023 s) otherwise ends the playlist on a segment with no video frame in
+# it, which the player rejects with "No available working or supported
+# playlists". Under 0.5 s keeps the longer last EXTINF rounding to SEG_LEN, so
+# EXT-X-TARGETDURATION stays valid.
+MIN_TAIL_S = 0.5
+
 # "Active window" around the latest foreground segment request. The player
 # fills its buffer a few segments ahead (and may have 2-3 sequential
 # requests in flight at once), so segments within this forward / backward
@@ -144,14 +152,16 @@ class SegmentSpec(BaseModel):
 
 
 def plan_segments(total_duration_s: float, seg_len: float = SEG_LEN) -> list[SegmentSpec]:
-    """Chop a duration into fixed-length segments. Last one is shorter when needed."""
+    """Chop a duration into fixed-length segments; the last one is shorter, or up to MIN_TAIL_S longer."""
     if total_duration_s <= 0 or seg_len <= 0:
         return []
     count = int(math.ceil(total_duration_s / seg_len))
+    if count > 1 and total_duration_s - (count - 1) * seg_len < MIN_TAIL_S:
+        count -= 1
     out: list[SegmentSpec] = []
     for i in range(count):
         start = i * seg_len
-        dur = min(seg_len, total_duration_s - start)
+        dur = total_duration_s - start if i == count - 1 else seg_len
         out.append(SegmentSpec(index=i, start_s=start, duration_s=dur))
     return out
 

@@ -66,6 +66,17 @@ def test_plan_segments_handles_remainder() -> None:
     assert plan[-1].duration_s == pytest.approx(2.5)
 
 
+def test_plan_segments_folds_a_tiny_tail_into_the_last_segment() -> None:
+    # 30.023 s (AAC priming on a 30 s clip) must not end on a 23 ms segment with no video frame.
+    plan = plan_segments(30.023, seg_len=6.0)
+    assert [s.index for s in plan] == [0, 1, 2, 3, 4]
+    assert plan[-1].start_s == 24.0 and plan[-1].duration_s == pytest.approx(6.023)
+    assert "#EXT-X-TARGETDURATION:6" in build_manifest(plan, seg_len=6.0)
+    # A tail of half a second or more is still a segment of its own; a short file stays one segment.
+    assert [s.duration_s for s in plan_segments(30.5, seg_len=6.0)][-1] == pytest.approx(0.5)
+    assert [s.duration_s for s in plan_segments(0.2, seg_len=6.0)] == [pytest.approx(0.2)]
+
+
 def test_plan_segments_empty_for_zero_duration() -> None:
     assert plan_segments(0) == []
     assert plan_segments(-5) == []
