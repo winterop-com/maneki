@@ -2,7 +2,7 @@
 
 The movie and series library indexes the folders you allow into a database (`library.db`), so browsing never lists or parses files on request. Every movie and episode remembers where its files are; a file that goes away, or a disk that is unplugged, leaves the item in place marked *not connected*, and it reconnects on its own when the file or disk comes back.
 
-This guide covers the configuration, how to name files so they parse well, the source states, and the `maneki library` commands. The folder browser of [`maneki serve`](serve-unified.md) is separate and unchanged; the `info` / `list` / `inspect` commands are described in [their own guide](library.md).
+This guide covers the configuration, how to name files so they parse well, the source states, metadata matching, what `maneki serve` does with the library, the admin screens of the web client, and the `maneki library` commands. The folder browser of [`maneki serve`](serve-unified.md) is separate and unchanged; the `info` / `list` / `inspect` commands are described in [their own guide](library.md).
 
 ## Configuration
 
@@ -34,6 +34,8 @@ type = "series"
 | `tmdb_api_key`, `tvdb_api_key`, `tvdb_pin` | Provider keys for metadata. Environment overrides: `MANEKI_TMDB_API_KEY`, `MANEKI_TVDB_API_KEY`, `MANEKI_TVDB_PIN`, `MANEKI_LIBRARY_DATA_DIR`. |
 
 `maneki config show` prints the folders and whether each key is set (never the key itself).
+
+The TMDB key is the v3 "API key" of a TMDB account. A TVDB v4 key is either a company key or a *user-supported* key; a user-supported key only works together with the PIN of a TVDB subscriber, so set `tvdb_pin` too. A rejected key (wrong key, or a user-supported key without a PIN) turns TVDB off for that run; the scan reports it and series keep their parsed titles.
 
 ## Naming files
 
@@ -107,13 +109,72 @@ Every source has a fingerprint: the file size plus a SHA-256 of its first and la
 
 Scans are incremental. A file whose size and modification time match the database is only marked as seen: it is not read or probed. New and changed files are fingerprinted (2 MiB read) and probed with `ffprobe` (duration, resolution, codecs, bitrate, text subtitles and subtitle sidecars). A file whose modification time changed but whose content did not is fingerprinted and keeps its stored probe. The first scan of a large library over USB or a NAS reads about 2 MiB per file.
 
+### When a folder changes type
+
+Changing a folder from `movies` to `series` (or back), in `maneki.toml` or on the [folders screen](#folders), re-reads its files the next time the folder is scanned: a file still linked to a movie in a folder that is now `series` (or to an episode in a folder that is now `movies`) is unlinked and resolved again under the new type. Movies, episodes, seasons and series left without any file are deleted, **watch progress on them included**. An item that still has a file in another folder keeps it, and its progress. A file in a `series` folder with no episode number is listed under errors and not linked to anything.
+
+## Metadata
+
+After the files are indexed, new movies and series are matched online:
+
+- Movies against [TMDB](https://www.themoviedb.org/), series against [TheTVDB](https://thetvdb.com/) (v4). Seasons and episodes get their names, plots, air dates and stills from the series' TVDB record; no season or episode is created that has no file.
+- An item pinned by an `.nfo` id is fetched by that id and never searched; the text of the `.nfo` wins over the provider's.
+- Anything else is searched by its parsed title and year. Only the top result is taken, and only when its title (or original title) equals the parsed one, ignoring case, punctuation, a leading article and `&`/`and`, and the years are at most one apart. Otherwise the item stays *unmatched* on its parsed title and is searched again after a week.
+- Posters, backdrops, season posters and episode stills are stored once, resized, under `<data_dir>/artwork/`. Art next to the files (`poster.jpg`, `folder.jpg`, `fanart.jpg`, `<name>-poster.jpg`, `season01-poster.jpg`, `<name>-thumb.jpg`, ...) wins over the provider's.
+- Without keys nothing is fetched: titles come from file and folder names and `.nfo` files, and local art is still used. A provider that is offline or answers with errors is skipped for the run and tried again on the next one.
+
+`maneki library scan` matches after scanning; the server matches after each of its scans.
+
+## In `maneki serve`
+
+The server opens `library.db` at start, even before any folder is configured, so the first folder can be added from the web client without a restart. While it runs:
+
+- **Startup scan.** One scan of every configured folder, then metadata, in the background. The web client shows its progress in the library strip.
+- **Watchers.** Each online folder is watched; a file added, changed, moved or removed scans that folder again about 5 seconds after the last change, then matches what is new. Playing a file does not trigger a scan.
+- **Mount poller.** Every 60 seconds the server checks whether each folder is online. A folder whose disk went away flips to offline at once: its sources become `offline` and its items show as *not connected* (Play is disabled, the other copy plays if there is one). When it comes back, that folder is scanned and its items reconnect.
+- **Playback.** A movie or episode plays its default source through the same HLS pipeline as the folder browser. The server checks the file on every request; a file deleted while it plays answers *not connected*, the source becomes `missing`, and the player offers another connected copy when there is one.
+- **Only one scan at a time.** A Rescan, or a folder added or changed, while a scan runs is queued as one more scan after it.
+
+`library.db` and `artwork/` live in the data dir (`[library] data_dir`, default `$XDG_DATA_HOME/maneki` or `~/.local/share/maneki`), never next to the media. `/capabilities` reports `library: true` once at least one folder is configured; the web client shows the Library entry then.
+
+## Admin
+
+Admins (every user on a `--no-auth` server) get these in the web client; the server refuses them to everyone else.
+
+### Rescan
+
+The Rescan button in the library strip scans every folder and then matches; it is disabled while a scan runs. A rescan is incremental (see [What a rescan reads](#what-a-rescan-reads)).
+
+### Fix match
+
+On a movie's page, on a series' page, and on an episode's page (as *Fix series match*): a search over TMDB (movies) or TVDB (series), started with the current title and year. Picking a result pins the item to it (*Matched by hand*), fetches its metadata and artwork, and is never undone by a scan or by automatic matching. When another item already has that id (two copies that parsed differently), the two become one item with both sources; watch progress is kept.
+
+Without the provider's key the dialog says which key to set and searches nothing. A provider that fails, or rejects the key, shows its error in the dialog.
+
+**Unmatch** puts the item back on its parsed title, with no provider id, metadata or artwork, and marks it as looked up: automatic matching leaves it alone for a week (so it does not take the same wrong result again at the next scan), then tries again. Use Fix match to pin the right one.
+
+### Folders
+
+The folders screen (from the library strip) lists every folder with its full path, online state, counts of items and sources (missing and offline included) and when it was last scanned.
+
+- **Add** takes an absolute path to an existing folder and a type. It is written to `maneki.toml` as a `[[library.folders]]` block (the rest of the file is kept as it is) and scanned at once.
+- **Movies / Series** changes the type and starts a scan, which re-reads that folder's files under the new type without fingerprinting or probing them again; see [When a folder changes type](#when-a-folder-changes-type).
+- **Remove** drops the folder from `maneki.toml` and the library: its sources go, and so do the items with no file in another folder, watch progress included. Files on disk are never touched.
+
+These edit `maneki.toml` only when its folders are `[[library.folders]]` blocks. A hand-written inline `folders = [...]` array is left alone and the change is refused; rewrite it as blocks first.
+
+### Remove missing
+
+Deletes `missing` sources (folder online, file gone) and the items left without any source, watch progress included. It first shows how many sources and items would go; offline sources are always kept, since their disk may come back.
+
 ## Commands
 
-### `maneki library scan [--folder PATH] [--full]`
+### `maneki library scan [--folder PATH] [--full] [--no-metadata]`
 
-Scans every configured folder, or one with `--folder` (it must be a configured folder), into the library DB. Works without a running server; a server running at the same time keeps answering, since the scan commits in small batches.
+Scans every configured folder, or one with `--folder` (it must be a configured folder), into the library DB, then matches new items online (see [Metadata](#metadata)). Works without a running server; a server running at the same time keeps answering, since the scan commits in small batches.
 
 - `--full` fingerprints and probes every file again instead of only new and changed ones (after an `ffprobe` upgrade, or when stream info looks wrong).
+- `--no-metadata` only scans the files.
 
 ```
 library DB /home/me/.local/share/maneki/library.db
@@ -128,9 +189,13 @@ Library scan
 
 /Volumes/media/TV  1 errors
   Some Show/Season 01/making of.mkv: no season or episode number in the file name; not indexed
+
+Metadata
+  matched 14  unmatched 1  failed 0  artwork 41  artwork failed 0  9.8s
+  disabled tvdb: no API key configured, items keep parsed titles and local art
 ```
 
-`moved` counts re-attached sources. A file moved to a folder that is scanned after its old one shows up once as `missing` in the old folder's row and once as `moved` in the new one; it ends up connected at its new path. Errors never stop the scan: a file that cannot be read, vanishes mid-scan or has no episode number is listed and the rest is indexed.
+`moved` counts re-attached sources. A file moved to a folder that is scanned after its old one shows up once as `missing` in the old folder's row and once as `moved` in the new one; it ends up connected at its new path. Errors never stop the scan: a file that cannot be read, vanishes mid-scan or has no episode number is listed and the rest is indexed. Under *Metadata*, `failed` counts provider errors (tried again next run), and each provider that was not used says why.
 
 ### `maneki library status [--unmatched]`
 

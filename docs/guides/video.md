@@ -9,6 +9,8 @@ When the library root contains video files, `maneki serve` mounts the video pipe
 
 The web client at `/` (served by default; `--no-ui` leaves it out) is the primary client; the demo page is kept for quick debugging.
 
+Movies and series indexed from configured folders, with metadata, artwork and several copies per title, are the [movie and series library](media-library.md); it plays through the same HLS pipeline under `/video/api/library/*`.
+
 ## Quick start
 
 ```bash
