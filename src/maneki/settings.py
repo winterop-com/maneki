@@ -490,9 +490,10 @@ def write_library_folders(folders: list[FolderConfig]) -> Path:
     """Rewrite the `[[library.folders]]` blocks in `maneki.toml`, preserving everything else.
 
     Same approach as `write_users`: strip the existing blocks, append fresh ones.
-    Raises `ValueError` (file untouched) when the result would not load, e.g. the
-    folders are written inline as `folders = [...]` under `[library]`, or two
-    entries share a path. Drops the settings cache.
+    Raises `ValueError` (file untouched) when it cannot: the folders are written
+    inline as `folders = [...]` under `[library]` (left in place they would
+    still be configured, or clash with the new blocks), two entries share a
+    path, or the result would not load. Drops the settings cache.
     """
     from maneki.audio import _toml_dump
 
@@ -500,6 +501,16 @@ def write_library_folders(folders: list[FolderConfig]) -> Path:
     path = config_path()
     original = path.read_text(encoding="utf-8") if path.exists() else ""
     text = _LIBRARY_FOLDERS_BLOCK_RE.sub("", original).rstrip()
+    try:
+        rest = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"cannot write [[library.folders]] into {path}: {exc}") from exc
+    library = rest.get("library")
+    if isinstance(library, dict) and "folders" in library:
+        raise ValueError(
+            f"{path} lists its library folders inline (folders = [...]); "
+            "write them as [[library.folders]] blocks to edit them here"
+        )
     blocks = "\n\n".join(
         "[[library.folders]]\n" + _toml_dump.dumps({"path": str(f.path), "type": f.type.value}).strip() for f in folders
     )

@@ -205,11 +205,13 @@ def test_write_library_folders_creates_missing_file(_isolate: Path) -> None:
     }
 
 
-def test_write_library_folders_refuses_inline_array(_isolate: Path) -> None:
+@pytest.mark.parametrize("folders", [[FolderConfig(path=Path("/b"), type=FolderType.MOVIES)], []])
+def test_write_library_folders_refuses_inline_array(_isolate: Path, folders: list[FolderConfig]) -> None:
+    # Also for an empty list: stripping only the blocks would leave the inline folders configured.
     original = '[library]\nfolders = [{ path = "/a", type = "movies" }]\n'
     _write(_isolate, original)
-    with pytest.raises(ValueError, match="cannot write"):
-        write_library_folders([FolderConfig(path=Path("/b"), type=FolderType.MOVIES)])
+    with pytest.raises(ValueError, match="inline"):
+        write_library_folders(folders)
     assert _isolate.read_text(encoding="utf-8") == original
 
 
