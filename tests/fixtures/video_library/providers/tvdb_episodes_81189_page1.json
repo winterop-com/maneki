@@ -1,0 +1,30 @@
+{
+  "status": "success",
+  "data": {
+    "series": {
+      "id": 81189,
+      "name": "Breaking Bad",
+      "originalLanguage": "eng"
+    },
+    "episodes": [
+      {
+        "id": 438906,
+        "seriesId": 81189,
+        "seasonNumber": 2,
+        "number": 1,
+        "name": "Seven Thirty-Seven",
+        "aired": "2009-03-08",
+        "runtime": 47,
+        "image": "/banners/episodes/81189/438906.jpg",
+        "overview": null
+      }
+    ]
+  },
+  "links": {
+    "prev": "https://api4.thetvdb.com/v4/series/81189/episodes/default?page=0",
+    "self": "https://api4.thetvdb.com/v4/series/81189/episodes/default?page=1",
+    "next": null,
+    "total_items": 4,
+    "page_size": 3
+  }
+}

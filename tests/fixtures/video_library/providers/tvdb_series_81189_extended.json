@@ -1,0 +1,187 @@
+{
+  "status": "success",
+  "data": {
+    "id": 81189,
+    "name": "Breaking Bad",
+    "slug": "breaking-bad",
+    "image": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg",
+    "firstAired": "2008-01-20",
+    "year": "2008",
+    "originalLanguage": "eng",
+    "averageRuntime": 47,
+    "overview": "Walter White, a New Mexico chemistry teacher, is diagnosed with Stage III cancer and given a prognosis of only two years left to live.",
+    "genres": [
+      {
+        "id": 19,
+        "name": "Drama",
+        "slug": "drama"
+      },
+      {
+        "id": 4,
+        "name": "Crime",
+        "slug": "crime"
+      }
+    ],
+    "artworks": [
+      {
+        "id": 1,
+        "image": "https://artworks.thetvdb.com/banners/posters/81189-1.jpg",
+        "type": 2,
+        "language": "spa",
+        "score": 900000,
+        "width": 680,
+        "height": 1000
+      },
+      {
+        "id": 2,
+        "image": "https://artworks.thetvdb.com/banners/posters/81189-10.jpg",
+        "type": 2,
+        "language": "eng",
+        "score": 100104,
+        "width": 680,
+        "height": 1000
+      },
+      {
+        "id": 3,
+        "image": "https://artworks.thetvdb.com/banners/posters/81189-2.jpg",
+        "type": 2,
+        "language": "eng",
+        "score": 100200,
+        "width": 680,
+        "height": 1000
+      },
+      {
+        "id": 4,
+        "image": "https://artworks.thetvdb.com/banners/fanart/original/81189-21.jpg",
+        "type": 3,
+        "language": null,
+        "score": 100050,
+        "width": 1920,
+        "height": 1080
+      },
+      {
+        "id": 5,
+        "image": "https://artworks.thetvdb.com/banners/graphical/81189-g21.jpg",
+        "type": 1,
+        "language": "eng",
+        "score": 100000,
+        "width": 758,
+        "height": 140
+      }
+    ],
+    "remoteIds": [
+      {
+        "id": "tt0903747",
+        "type": 2,
+        "sourceName": "IMDB"
+      },
+      {
+        "id": "1396",
+        "type": 12,
+        "sourceName": "TheMovieDB.com"
+      }
+    ],
+    "characters": [
+      {
+        "id": 1,
+        "name": "Jesse Pinkman",
+        "peopleType": "Actor",
+        "personName": "Aaron Paul",
+        "sort": 1,
+        "personImgURL": "https://artworks.thetvdb.com/banners/person/290196/primary.jpg"
+      },
+      {
+        "id": 2,
+        "name": "Walter White",
+        "peopleType": "Actor",
+        "personName": "Bryan Cranston",
+        "sort": 0,
+        "personImgURL": "https://artworks.thetvdb.com/banners/person/290195/primary.jpg"
+      },
+      {
+        "id": 3,
+        "name": "Vince Gilligan",
+        "peopleType": "Director",
+        "personName": "Vince Gilligan",
+        "sort": 0,
+        "personImgURL": null
+      },
+      {
+        "id": 4,
+        "name": "Vince Gilligan",
+        "peopleType": "Writer",
+        "personName": "Vince Gilligan",
+        "sort": 0,
+        "personImgURL": null
+      },
+      {
+        "id": 5,
+        "name": "Vince Gilligan",
+        "peopleType": "Creator",
+        "personName": "Vince Gilligan",
+        "sort": 0,
+        "personImgURL": null
+      }
+    ],
+    "seasons": [
+      {
+        "id": 137151,
+        "seriesId": 81189,
+        "type": {
+          "id": 1,
+          "name": "Aired Order",
+          "type": "official"
+        },
+        "number": 0,
+        "image": "https://artworks.thetvdb.com/banners/seasons/81189-0.jpg"
+      },
+      {
+        "id": 30272,
+        "seriesId": 81189,
+        "type": {
+          "id": 1,
+          "name": "Aired Order",
+          "type": "official"
+        },
+        "number": 1,
+        "image": "https://artworks.thetvdb.com/banners/seasons/81189-1-6.jpg"
+      },
+      {
+        "id": 30273,
+        "seriesId": 81189,
+        "type": {
+          "id": 1,
+          "name": "Aired Order",
+          "type": "official"
+        },
+        "number": 2,
+        "image": null
+      },
+      {
+        "id": 491380,
+        "seriesId": 81189,
+        "type": {
+          "id": 2,
+          "name": "DVD Order",
+          "type": "dvd"
+        },
+        "number": 1,
+        "image": "https://artworks.thetvdb.com/banners/seasons/dvd-1.jpg"
+      }
+    ],
+    "translations": {
+      "nameTranslations": [
+        {
+          "name": "Breaking Bad",
+          "language": "eng"
+        }
+      ],
+      "overviewTranslations": [
+        {
+          "overview": "Walter White, a New Mexico chemistry teacher, is diagnosed with Stage III cancer and given a prognosis of only two years left to live.",
+          "language": "eng"
+        }
+      ]
+    }
+  }
+}

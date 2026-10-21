@@ -1,0 +1,47 @@
+{
+  "status": "success",
+  "data": {
+    "id": 334824,
+    "name": "Dark",
+    "slug": "dark",
+    "image": "https://artworks.thetvdb.com/banners/v4/series/334824/posters/5e6ac1d3b8b0f.jpg",
+    "firstAired": "2017-12-01",
+    "year": "2017",
+    "originalLanguage": "deu",
+    "averageRuntime": 55,
+    "overview": "Ein vermisstes Kind entfesselt ein mysteriöses Rätsel, das vier Familien in einer deutschen Kleinstadt zusammenführt.",
+    "genres": [
+      {
+        "id": 17,
+        "name": "Science Fiction"
+      }
+    ],
+    "artworks": [],
+    "remoteIds": [],
+    "characters": [],
+    "seasons": [],
+    "translations": {
+      "nameTranslations": [
+        {
+          "name": "Dark",
+          "language": "deu",
+          "isPrimary": true
+        },
+        {
+          "name": "Dark",
+          "language": "eng"
+        }
+      ],
+      "overviewTranslations": [
+        {
+          "overview": "Ein vermisstes Kind entfesselt ein mysteriöses Rätsel, das vier Familien in einer deutschen Kleinstadt zusammenführt.",
+          "language": "deu"
+        },
+        {
+          "overview": "A missing child sets four families on a frantic hunt for answers as they unearth a mind-bending mystery that spans three generations.",
+          "language": "eng"
+        }
+      ]
+    }
+  }
+}
