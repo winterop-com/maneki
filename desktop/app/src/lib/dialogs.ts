@@ -23,8 +23,9 @@ import { createStore } from '@/lib/store'
  *
  * `playlist` is the one a screen raises rather than the shell: choosing a playlist, naming
  * one, or saying yes to deleting one. A bare key through it is the same two-things-at-once.
+ * `library` is the library admin's: a fix match, a folder removal, a remove-missing.
  */
-export type DialogName = 'settings' | 'shortcuts' | 'playlist'
+export type DialogName = 'settings' | 'shortcuts' | 'playlist' | 'library'
 
 /** Which of them are standing right now. */
 export const dialogsOpen = createStore<ReadonlySet<DialogName>>(new Set())

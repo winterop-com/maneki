@@ -1,15 +1,18 @@
-import { LoaderCircle, Search } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { NavLink, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { FolderCog, LoaderCircle, RefreshCw, Search } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, NavLink, useLocation, useNavigate, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 
+import { buttonVariants, Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { library } from '@/lib/api'
-import { LIBRARY_HOME, gridHref, scanIndicator, searchHref } from '@/lib/library'
-import type { LibraryScanStatus } from '@/lib/types'
+import { useStore } from '@/hooks/use-store'
+import { LIBRARY_FOLDERS, LIBRARY_HOME, gridHref, scanIndicator, searchHref } from '@/lib/library'
+import { libraryScan, rescan, watchScan } from '@/lib/library-scan'
+import { isAdmin, sessionStore } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
-/** How often `/status` is asked while a scan runs. Once it has stopped, it is not asked again. */
-const SCAN_POLL_MS = 2000
+export const RESCAN_LABEL = 'Rescan the library'
+export const FOLDERS_LABEL = 'Library folders'
 
 /** How long after the last keystroke a search is run. */
 const SEARCH_DEBOUNCE_MS = 250
@@ -25,8 +28,11 @@ const SECTIONS = [
  *
  * The search box searches as it is typed into, and the address is the search: Back from a result
  * lands on the results, and a search page somebody was sent opens with its words in the box.
+ *
+ * An admin also gets Rescan and the way to the folders screen; nobody else is offered either.
  */
 export function LibraryBar() {
+    const admin = isAdmin(useStore(sessionStore))
     const location = useLocation()
     const [params] = useSearchParams()
     const navigate = useNavigate()
@@ -90,6 +96,43 @@ export function LibraryBar() {
                 />
             </label>
             <ScanIndicator />
+            {admin && <AdminControls />}
+        </div>
+    )
+}
+
+/** Rescan, and the folders screen. Only drawn for an admin. */
+function AdminControls() {
+    const scan = useStore(libraryScan)
+    const running = scan?.running === true
+    const start = useCallback(() => {
+        rescan().catch((error: Error) => {
+            toast.error(error.message)
+        })
+    }, [])
+    return (
+        <div className="flex items-center gap-1">
+            <Button
+                variant="outline"
+                size="sm"
+                aria-label={RESCAN_LABEL}
+                title={running ? 'A scan is already running' : RESCAN_LABEL}
+                disabled={running}
+                onClick={start}
+            >
+                <RefreshCw className="size-4" aria-hidden />
+            </Button>
+            <Link
+                to={LIBRARY_FOLDERS}
+                aria-label={FOLDERS_LABEL}
+                title={FOLDERS_LABEL}
+                className={cn(
+                    buttonVariants({ variant: 'outline', size: 'sm' }),
+                    'control-link min-w-finger md:min-w-0',
+                )}
+            >
+                <FolderCog className="size-4" aria-hidden />
+            </Link>
         </div>
     )
 }
@@ -98,31 +141,11 @@ export function LibraryBar() {
  * A scan running on the server, said small. Nothing at all once it has finished.
  *
  * Asked once when a library screen opens, and then every couple of seconds only while the answer
- * is that a scan is running.
+ * is that a scan is running; see `lib/library-scan`.
  */
 function ScanIndicator() {
-    const [scan, setScan] = useState<LibraryScanStatus | null>(null)
-
-    useEffect(() => {
-        let live = true
-        let timer: number | undefined
-        const look = async (): Promise<void> => {
-            try {
-                const status = await library.status()
-                if (!live) return
-                setScan(status.scan)
-                if (status.scan.running) timer = window.setTimeout(() => void look(), SCAN_POLL_MS)
-            } catch {
-                // No indicator is the honest answer from a server that did not say.
-            }
-        }
-        void look()
-        return () => {
-            live = false
-            window.clearTimeout(timer)
-        }
-    }, [])
-
+    const scan = useStore(libraryScan)
+    useEffect(() => watchScan(), [])
     const shown = scanIndicator(scan)
     if (shown === null) return null
     return (

@@ -11,11 +11,16 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { MatchAdmin } from '@/components/library/Admin'
 import { PosterCard } from '@/components/library/Cards'
+import { FOLDERS_LABEL, LibraryBar, RESCAN_LABEL } from '@/components/library/LibraryBar'
 import { library, setSession } from '@/lib/api'
 import { gridQuery, NOT_CONNECTED_LABEL, paramsOf, viewOf } from '@/lib/library'
-import { diagnoseFailure, openPlayback } from '@/lib/library-playback'
-import type { LibraryItemCard, LibraryItemDetail, LibrarySourceView } from '@/lib/types'
+import { applyMatch, matchTarget, missingText, previewMissing } from '@/lib/library-admin'
+import { diagnoseFailure, openPlayback, playbackReporter } from '@/lib/library-playback'
+import { sessionStore } from '@/lib/session'
+import type { Capabilities, LibraryItemCard, LibraryItemDetail, LibrarySourceView } from '@/lib/types'
+import { AddFolderFields, LibraryFoldersPage } from '@/pages/LibraryFolders'
 import { ItemDetail } from '@/pages/LibraryItem'
 
 const BASE = 'https://box.local'
@@ -105,6 +110,24 @@ function serve(routes: Record<string, () => Response>): string[] {
     return asked
 }
 
+/** Every request as `METHOD /path?query`, with its JSON body; answered by `METHOD /path`. */
+function record(routes: Record<string, () => Response> = {}): { asked: string[]; bodies: unknown[] } {
+    const asked: string[] = []
+    const bodies: unknown[] = []
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+            const address = new URL(String(input))
+            const method = init?.method ?? 'GET'
+            asked.push(`${method} ${address.pathname}${address.search}`)
+            bodies.push(typeof init?.body === 'string' ? JSON.parse(init.body) : null)
+            const answer = routes[`${method} ${address.pathname}`]
+            return answer === undefined ? json({ detail: 'Not Found' }, 404) : answer()
+        }),
+    )
+    return { asked, bodies }
+}
+
 function draw(element: ReactElement): string {
     return renderToStaticMarkup(createElement(MemoryRouter, null, element))
 }
@@ -113,10 +136,22 @@ beforeEach(() => {
     setSession({ baseUrl: BASE })
 })
 
+const signedOut = sessionStore.get()
+
 afterEach(() => {
     vi.unstubAllGlobals()
     setSession({ baseUrl: '' })
+    sessionStore.set(signedOut)
 })
+
+function signInAs(admin: boolean): void {
+    sessionStore.set({
+        phase: 'ready',
+        baseUrl: BASE,
+        admin,
+        capabilities: { library: true } as Capabilities,
+    })
+}
 
 describe('the movies grid', () => {
     test('asks the server for the sort, the order, the genre and connected only', async () => {
@@ -273,5 +308,177 @@ describe('the library player', () => {
         )
         await library.saveProgress(7, { position_s: 61.234, duration_s: 10_200, source_id: 11 })
         expect(body).toEqual({ position_s: 61.2, duration_s: 10_200, source_id: 11 })
+    })
+
+    test('stops the transcode when paused, and keeps the place and stops it when the player goes', async () => {
+        const { asked, bodies } = record({
+            'PUT /video/api/library/items/7/progress': () =>
+                json({ position_s: 42.3, duration_s: 600, finished: false, updated_at: 2 }),
+        })
+        const reporter = playbackReporter(7, 12, 600)
+        // Opened at the saved place, and played a couple of seconds on.
+        reporter.resumed(40)
+        reporter.tick(42.3, false)
+        reporter.paused()
+        expect(asked).toEqual(['DELETE /video/api/library/sources/12/session'])
+        reporter.left()
+        await Promise.resolve()
+        expect(asked).toEqual([
+            'DELETE /video/api/library/sources/12/session',
+            'PUT /video/api/library/items/7/progress',
+            'DELETE /video/api/library/sources/12/session',
+        ])
+        expect(bodies[1]).toEqual({ position_s: 42.3, duration_s: 600, source_id: 12 })
+    })
+
+    test('says finished at the end, and the pause and the leaving after it do not undo that', async () => {
+        const { asked, bodies } = record({
+            'PUT /video/api/library/items/7/progress': () =>
+                json({ position_s: 600, duration_s: 600, finished: true, updated_at: 3 }),
+        })
+        const reporter = playbackReporter(7, 12, 600)
+        reporter.resumed(595)
+        reporter.tick(599.4, false)
+        reporter.ended()
+        // The player paused itself as it ran out, and the screen was then left on the last frame.
+        reporter.tick(599.4, true)
+        reporter.left()
+        await Promise.resolve()
+        expect(asked).toEqual([
+            'PUT /video/api/library/items/7/progress',
+            'DELETE /video/api/library/sources/12/session',
+        ])
+        expect(bodies[0]).toEqual({ position_s: 600, duration_s: 600, source_id: 12, finished: true })
+    })
+})
+
+/** The strip, a movie's detail page and the folders screen, drawn as whoever is signed in. */
+function adminSurfaces(): string {
+    return draw(
+        createElement(
+            'div',
+            null,
+            createElement(LibraryBar),
+            createElement(ItemDetail, {
+                detail: detail(),
+                picked: null,
+                onPick: () => {},
+                onMatched: () => {},
+            }),
+            createElement(LibraryFoldersPage),
+        ),
+    )
+}
+
+describe('the library admin', () => {
+    test('offers Rescan, the folders screen and Fix match to an admin and to nobody else', () => {
+        signInAs(false)
+        const listener = adminSurfaces()
+        expect(listener).not.toContain(RESCAN_LABEL)
+        expect(listener).not.toContain(FOLDERS_LABEL)
+        expect(listener).not.toContain('Fix match')
+        expect(listener).not.toContain('Add folder')
+        expect(listener).toContain('Only an admin can manage the library folders.')
+        signInAs(true)
+        const admin = adminSurfaces()
+        expect(admin).toContain(`aria-label="${RESCAN_LABEL}"`)
+        expect(admin).toContain('href="/library/admin/folders"')
+        expect(admin).toContain('Fix match')
+        expect(admin).toContain('Matched')
+        expect(admin).toContain('Add folder')
+    })
+
+    test("fixes an episode's match on its series", () => {
+        signInAs(true)
+        const episode = detail({
+            id: 31,
+            kind: 'episode',
+            series: { id: 30, title: 'Severance' },
+            season_no: 1,
+            episode_no: 2,
+        })
+        expect(matchTarget(episode)).toMatchObject({
+            itemId: 30,
+            kind: 'series',
+            title: 'Severance',
+            parent: true,
+        })
+        const page = draw(createElement(MatchAdmin, { detail: episode, onMatched: () => {} }))
+        expect(page).toContain('Fix series match')
+    })
+
+    test('sends the picked provider id and draws the item the server answers with', async () => {
+        const { asked, bodies } = record({
+            'POST /video/api/library/items/7/match': () =>
+                json(detail({ title: 'The Matrix', year: 1999, tmdb_id: 603, match_state: 'manual' })),
+        })
+        const target = matchTarget(detail({ title: 'Matrix', year: null, match_state: 'unmatched' }))
+        if (target === null) throw new Error('a movie is its own target')
+        const outcome = await applyMatch(target, { provider: 'tmdb', provider_id: 603 })
+        expect(asked).toEqual(['POST /video/api/library/items/7/match'])
+        expect(bodies[0]).toEqual({ provider: 'tmdb', provider_id: 603 })
+        expect(outcome.moved).toBeNull()
+        expect(outcome.detail).toMatchObject({ title: 'The Matrix', year: 1999, match_state: 'manual' })
+    })
+
+    test('goes to the surviving item when the match merged this one into another', async () => {
+        record({
+            'POST /video/api/library/items/7/match': () => json(detail({ id: 9, title: 'The Matrix' })),
+        })
+        const target = matchTarget(detail())
+        if (target === null) throw new Error('a movie is its own target')
+        const outcome = await applyMatch(target, { provider: 'tmdb', provider_id: 603 })
+        expect(outcome.moved).toBe('/library/item/9')
+    })
+
+    test("shows the server's refusal of a new folder under the path", async () => {
+        record({
+            'POST /video/api/library/folders': () => json({ detail: 'No such folder: /mnt/nope' }, 422),
+        })
+        const refusal = await library.addFolder('/mnt/nope', 'movies').then(
+            () => null,
+            (error: Error) => error.message,
+        )
+        expect(refusal).toBe('No such folder: /mnt/nope')
+        const form = draw(
+            createElement(AddFolderFields, {
+                path: '/mnt/nope',
+                type: 'movies',
+                busy: false,
+                refusal,
+                onPath: () => {},
+                onType: () => {},
+                onSubmit: () => {},
+            }),
+        )
+        expect(form).toMatch(/role="alert"[^>]*>No such folder: \/mnt\/nope</)
+    })
+
+    test("says what the server's own validation refused, rather than a bare status", async () => {
+        record({
+            'POST /video/api/library/folders': () =>
+                json({ detail: [{ loc: ['body', 'path'], msg: 'Value error, path must be absolute' }] }, 422),
+        })
+        await expect(library.addFolder('films', 'movies')).rejects.toThrow(
+            'Value error, path must be absolute',
+        )
+    })
+
+    test('remove missing counts with a dry run first and removes only on the yes', async () => {
+        const { asked } = record({
+            'POST /video/api/library/cleanup/missing': () => json({ sources: 3, items: 2 }),
+        })
+        const preview = await previewMissing()
+        expect(asked).toEqual(['POST /video/api/library/cleanup/missing?dry_run=true'])
+        expect(missingText(preview.counts)).toContain('3 missing sources and 2 items')
+        await preview.confirm()
+        expect(asked).toEqual([
+            'POST /video/api/library/cleanup/missing?dry_run=true',
+            'POST /video/api/library/cleanup/missing?dry_run=false',
+        ])
+    })
+
+    test('has nothing to confirm when nothing is missing', () => {
+        expect(missingText({ sources: 0, items: 0 })).toBeNull()
     })
 })
