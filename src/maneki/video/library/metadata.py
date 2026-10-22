@@ -9,12 +9,21 @@ Matching rules:
 - A pinned provider id (from an `.nfo`, a manual match, or an earlier match)
   is looked up directly; a movie with only an IMDb id goes through TMDB's
   `find`. `nfo` and `manual` items are never searched.
-- Otherwise the provider is searched with the parsed title and year, and only
-  the top candidate is accepted: its title (or original title) must equal the
-  parsed one after `normalize_title`, a leading article ("The Matrix",
-  "Matrix, The") and `&`/`and` aside, and the years must be within one when
-  both are known. Anything else stays `unmatched` on its fallback key; the
-  lookup is retried after `RETRY_UNMATCHED_S`.
+- Otherwise the provider is searched with the parsed title and year. A
+  series takes only the top candidate. A movie checks the first
+  `MOVIE_CANDIDATES` candidates whose year agrees, in TMDB's order, and takes
+  the first whose title matches: the `year` filter matches any release date,
+  so a re-release can rank an older film of the same name first, and a
+  making-of documentary can rank above the film. The candidate's title (or
+  original title, or for a movie one of TMDB's alternative titles: `The
+  Brothers Grimsby` for `Grimsby`, `X-Men 2` for `X2`) must equal the parsed
+  one after `normalize_title`, with apostrophes dropped first (scene names
+  write `Dont`, `Salems`), a leading article ("The Matrix", "Matrix, The")
+  and `&`/`and` aside, and the years must be within one when both are known.
+  An unmatched movie whose file now parses to another title (the parse rules
+  changed since its scan) is searched once more with that title. Anything
+  else stays `unmatched` on its fallback key; the lookup is retried after
+  `RETRY_UNMATCHED_S`.
 - A provider id that already belongs to another item merges the matched item
   into it (`LibraryDB.merge_items`: sources, credits and progress move).
 
@@ -80,10 +89,14 @@ type ArtField = Literal["poster", "backdrop", "still"]
 
 # A title that found no acceptable candidate is searched again after a week.
 RETRY_UNMATCHED_S = 7 * 24 * 3600.0
+# A movie search checks this many candidates whose year agrees (one detail request each) for a title match.
+MOVIE_CANDIDATES = 3
 
 _PROVIDER_OF: dict[ItemKind, ProviderName] = {ItemKind.MOVIE: "tmdb", ItemKind.SERIES: "tvdb"}
 _ARTICLES = frozenset({"the", "a", "an"})
 _TRAILING_ARTICLE_RE = re.compile(r",\s*(?:the|a|an)\s*$", re.IGNORECASE)
+# `Don't` and `Dont` are one title: scene release names drop the apostrophe.
+_APOSTROPHE_RE = re.compile(r"['\u2018\u2019\u02bc`]")
 # `Fallout 2024`: a series folder that carries its year without brackets.
 _TRAILING_YEAR = re.compile(r"(?P<title>.+?)\s+(?P<year>(?:19|20)\d{2})")
 
@@ -160,9 +173,9 @@ def _tvdb_client(settings: LibrarySettings, http: httpx.Client) -> TvdbClient | 
 
 
 def _canonical_title(text: str) -> str:
-    """`normalize_title` with `&` read as `and` and one leading (or `, The` trailing) article dropped."""
+    """`normalize_title` without apostrophes, `&` read as `and`, one leading (or `, The` trailing) article dropped."""
     trailing = _TRAILING_ARTICLE_RE.search(text) is not None
-    words = normalize_title(text.replace("&", " and ")).split()
+    words = normalize_title(_APOSTROPHE_RE.sub("", text).replace("&", " and ")).split()
     if len(words) > 1 and words[0] in _ARTICLES:
         words = words[1:]
     elif trailing and len(words) > 1 and words[-1] in _ARTICLES:
@@ -313,15 +326,27 @@ class _Enricher:
                 return client.movie(found.provider_id)
         if item.match_state is not MatchState.UNMATCHED:
             return None  # nfo and manual items are never searched
-        candidates = client.search_movie(item.title, item.year)
-        if not candidates or not _year_ok(item.year, candidates[0].year):
-            return None
-        top = candidates[0]
-        record = client.movie(top.provider_id)
+        record = self._search_movie(client, item.title, item.year)
         if record is None:
-            return None
-        if _same_title(item.title, top.title) or _same_title(item.title, record.original_title):
-            return record
+            # The title was stored by an older scan; the file may parse better under today's rules.
+            source = self.paths.first(item.id, connected_only=False)
+            parsed = parse_movie(*source) if source is not None else None
+            if parsed is not None and (_canonical_title(parsed.title), parsed.year) != (
+                _canonical_title(item.title),
+                item.year,
+            ):
+                record = self._search_movie(client, parsed.title, parsed.year)
+        return record
+
+    def _search_movie(self, client: TmdbClient, title: str, year: int | None) -> ProviderMovie | None:
+        dated = [c for c in client.search_movie(title, year) if _year_ok(year, c.year)]
+        for candidate in dated[:MOVIE_CANDIDATES]:
+            record = client.movie(candidate.provider_id)
+            if record is None:
+                continue
+            names = [candidate.title, record.original_title, *record.alternative_titles]
+            if any(_same_title(title, name) for name in names):
+                return record
         return None
 
     def apply_movie(self, item: Item, record: ProviderMovie) -> list[_ArtJob]:

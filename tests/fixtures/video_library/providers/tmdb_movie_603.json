@@ -109,5 +109,12 @@
   "external_ids": {
     "imdb_id": "tt0133093",
     "wikidata_id": "Q83495"
+  },
+  "alternative_titles": {
+    "titles": [
+      {"iso_3166_1": "TR", "title": "Matriks", "type": ""},
+      {"iso_3166_1": "BR", "title": "Matrix", "type": ""},
+      {"iso_3166_1": "XX", "title": "", "type": ""}
+    ]
   }
 }

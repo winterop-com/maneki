@@ -49,7 +49,7 @@ class ProviderCredit(BaseModel):
 
 
 class ProviderMovie(BaseModel):
-    """A TMDB movie with details, credits, images and external ids."""
+    """A TMDB movie with details, credits, images, external ids and alternative titles."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -57,6 +57,7 @@ class ProviderMovie(BaseModel):
     imdb_id: str | None = None
     title: str
     original_title: str | None = None
+    alternative_titles: list[str] = Field(default_factory=list)  # regional and working titles, for matching
     year: int | None = None
     release_date: str | None = None
     overview: str | None = None

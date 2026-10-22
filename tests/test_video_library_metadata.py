@@ -57,6 +57,10 @@ class FakeProviders:
         self.online = {"tmdb": True, "tvdb": True}
         self.tmdb_status: int | None = None  # forced status for every TMDB API call
         self.broken_images: set[str] = set()
+        # Per-test TMDB answers: search results by query, movie records by id (else the fixture files).
+        self.tmdb_search: dict[str, list[dict[str, Any]]] | None = None
+        self.tmdb_movies: dict[int, dict[str, Any]] = {}
+        self.search_queries: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
@@ -64,6 +68,13 @@ class FakeProviders:
         if host == "api.themoviedb.org":
             if self.tmdb_status is not None:
                 return httpx.Response(self.tmdb_status, json=_fixture("tmdb_401.json"))
+            if path == "/3/search/movie":
+                self.search_queries.append(request.url.params["query"])
+                if self.tmdb_search is not None:
+                    return httpx.Response(200, json={"results": self.tmdb_search.get(request.url.params["query"], [])})
+            movie_id = path.removeprefix("/3/movie/")
+            if movie_id.isdigit() and int(movie_id) in self.tmdb_movies:
+                return httpx.Response(200, json=self.tmdb_movies[int(movie_id)])
             name = self.TMDB.get(path)
             if name is None:
                 return httpx.Response(404, json=_fixture("tmdb_404.json"))
@@ -248,6 +259,192 @@ def test_unmatched_title_is_not_searched_again_until_the_retry_interval(
     monkeypatch.setattr(metadata, "RETRY_UNMATCHED_S", -1.0)
     assert enrich_pending(db, settings).unmatched == 1
     assert len(providers.api_calls("api.themoviedb.org/3/search")) == 2
+
+
+def _hit(tmdb_id: int, title: str, release_date: str) -> dict[str, Any]:
+    """A `/search/movie` result as TMDB sends it."""
+    return {"id": tmdb_id, "title": title, "original_title": title, "release_date": release_date}
+
+
+def _record(
+    tmdb_id: int, title: str, release_date: str, *alternatives: str, original: str | None = None
+) -> dict[str, Any]:
+    """A `/movie/{id}` answer with its alternative titles."""
+    return {
+        "id": tmdb_id,
+        "title": title,
+        "original_title": original or title,
+        "release_date": release_date,
+        "alternative_titles": {"titles": [{"iso_3166_1": "US", "title": t, "type": ""} for t in alternatives]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("rel", "query", "tmdb_title"),
+    [
+        ("D/Dont Tell Larry 2025 1080p WEB-DL HEVC x265 BONE.mkv", "Dont Tell Larry", "Don't Tell Larry"),
+        (
+            "S/Salems.Lot.2024.1080p.AMZN.WEBRip.1400MB.DD5.1.x264-GalaxyRG[TGx]/Salems.Lot.2024.1080p.AMZN.WEBRip.mkv",
+            "Salems Lot",
+            "Salem\u2019s Lot",
+        ),
+        (
+            "N/Now You See Me Now You Dont (2025) [1080p] [WEBRip] [5.1] [YTS.LT]/"
+            "Now.You.See.Me.Now.You.Dont.2025.1080p.WEBRip.x264.AAC5.1-[YTS.LT].mp4",
+            "Now You See Me Now You Dont",
+            "Now You See Me: Now You Don't",
+        ),
+    ],
+)
+def test_scene_names_without_apostrophes_match(
+    db: LibraryDB,
+    movies: LibraryFolder,
+    settings: LibrarySettings,
+    providers: FakeProviders,
+    rel: str,
+    query: str,
+    tmdb_title: str,
+) -> None:
+    item = _add_movie(db, movies, rel)
+    providers.tmdb_search = {query: [_hit(1111011, tmdb_title, "2025-03-21")]}
+    providers.tmdb_movies = {1111011: _record(1111011, tmdb_title, "2025-03-21")}
+
+    enrich_pending(db, settings)
+
+    movie = _get(db, item.id)
+    assert (movie.tmdb_id, movie.title, movie.match_state) == (1111011, tmdb_title, MatchState.MATCHED)
+
+
+def test_apostrophes_never_make_other_titles_equal(
+    db: LibraryDB, movies: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    item = _add_movie(db, movies, "D/Dont Tell Larry 2025 1080p WEB-DL HEVC x265 BONE.mkv")
+    providers.tmdb_search = {"Dont Tell Larry": [_hit(7, "Don't Tell Harry", "2025-03-21")]}
+    providers.tmdb_movies = {7: _record(7, "Don't Tell Harry", "2025-03-21")}
+
+    assert enrich_pending(db, settings).unmatched == 1
+    assert _get(db, item.id).tmdb_id is None
+
+
+@pytest.mark.parametrize(
+    ("rel", "query", "tmdb_title", "alternative"),
+    [
+        (
+            "T/The Brothers Grimsby 2016 1080p BluRay x264 DTS-JYK/"
+            "The Brothers Grimsby 2016 1080p BluRay x264 DTS-JYK.mkv",
+            "The Brothers Grimsby",
+            "Grimsby",
+            "The Brothers Grimsby",
+        ),
+        ("X/X-Men 2 (2003) [1080p]/X-Men.2.2003.1080p.BrRip.x264.YIFY.mp4", "X-Men 2", "X2", "X-Men 2"),
+        (
+            "R/Ready.Or.Not.2.Here.I.Come.2026.1080p.WEBRip.Line.Audio.H264-DJT.mkv",
+            "Ready Or Not 2 Here I Come",
+            "Ready or Not: Here I Come",
+            "Ready or Not 2 - Here I Come",
+        ),
+    ],
+)
+def test_movie_matches_on_a_tmdb_alternative_title(
+    db: LibraryDB,
+    movies: LibraryFolder,
+    settings: LibrarySettings,
+    providers: FakeProviders,
+    rel: str,
+    query: str,
+    tmdb_title: str,
+    alternative: str,
+) -> None:
+    item = _add_movie(db, movies, rel)
+    year = str(item.year)
+    providers.tmdb_search = {query: [_hit(267193, tmdb_title, f"{year}-02-24")]}
+    providers.tmdb_movies = {
+        267193: _record(267193, tmdb_title, f"{year}-02-24", "Agente contrainteligente", alternative)
+    }
+
+    enrich_pending(db, settings)
+
+    movie = _get(db, item.id)
+    assert (movie.tmdb_id, movie.title, movie.match_state) == (267193, tmdb_title, MatchState.MATCHED)
+
+
+def test_search_skips_older_films_ranked_first_by_a_re_release_year(
+    db: LibraryDB, movies: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    # TMDB's `year=2026` filter also matches a 2026 re-release of the 1999 and 2017 films.
+    item = _add_movie(db, movies, "T/The Mummy 2026 1080p WEB HEVC x265-RMTeam.mkv")
+    providers.tmdb_search = {
+        "The Mummy": [
+            _hit(564, "The Mummy", "1999-05-06"),
+            _hit(282035, "The Mummy", "2017-06-06"),
+            _hit(1304313, "Lee Cronin's The Mummy", "2026-04-15"),
+            _hit(1662599, "The Mummy", "2026-04-03"),
+        ]
+    }
+    providers.tmdb_movies = {
+        1304313: _record(1304313, "Lee Cronin's The Mummy", "2026-04-15", "The Mummy", "La momie"),
+    }
+
+    enrich_pending(db, settings)
+
+    movie = _get(db, item.id)
+    assert (movie.tmdb_id, movie.title, movie.year) == (1304313, "Lee Cronin's The Mummy", 2026)
+    assert providers.api_calls("api.themoviedb.org/3/movie") == ["api.themoviedb.org/3/movie/1304313"]
+
+
+def test_search_looks_past_a_making_of_ranked_above_the_film(
+    db: LibraryDB, movies: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    item = _add_movie(db, movies, "X/X-Men 2 (2003) [1080p]/X-Men.2.2003.1080p.BrRip.x264.YIFY.mp4")
+    providers.tmdb_search = {
+        "X-Men 2": [
+            _hit(1320721, "The Second Uncanny Issue of X-Men! Making X2", "2003-11-25"),
+            _hit(36658, "X2", "2003-04-27"),
+        ]
+    }
+    providers.tmdb_movies = {
+        1320721: _record(1320721, "The Second Uncanny Issue of X-Men! Making X2", "2003-11-25"),
+        36658: _record(36658, "X2", "2003-04-27", "X2: X-Men United", "X-Men 2"),
+    }
+
+    enrich_pending(db, settings)
+
+    assert (_get(db, item.id).tmdb_id, _get(db, item.id).title) == (36658, "X2")
+
+
+def test_search_checks_only_the_first_candidates_whose_year_agrees(
+    db: LibraryDB, movies: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    item = _add_movie(db, movies, "S/Shelter 2026 1080p WEB-DL HEVC x265 5.1 BONE.mkv")
+    others = [_hit(100 + i, f"Shelter Island {i}", "2026-01-01") for i in range(metadata.MOVIE_CANDIDATES)]
+    providers.tmdb_search = {"Shelter": [*others, _hit(200, "Shelter", "2026-01-30")]}
+    providers.tmdb_movies = {c["id"]: _record(c["id"], c["title"], "2026-01-01") for c in others}
+    providers.tmdb_movies[200] = _record(200, "Shelter", "2026-01-30")
+
+    assert enrich_pending(db, settings).unmatched == 1
+    assert _get(db, item.id).tmdb_id is None
+    assert "api.themoviedb.org/3/movie/200" not in providers.requests
+
+
+def test_unmatched_movie_is_searched_again_with_what_its_file_parses_to_now(
+    db: LibraryDB, movies: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    # Scanned before box set folders named their movies: the item kept the scene file's title.
+    rel = (
+        "0-9/007.James.Bond.Complete.Set.1962-2015.1080p.BluRay.x264-ETRG/3.Goldfinger.1964/"
+        "007.James.Bond.Goldfinger.1964.1080p.BluRay.x264.AC3-Ozlem.mp4"
+    )
+    item = _add_movie(db, movies, rel, title="007 James Bond Goldfinger")
+    goldfinger = [_hit(658, "Goldfinger", "1964-09-20")]
+    providers.tmdb_search = {"007 James Bond Goldfinger": goldfinger, "Goldfinger": goldfinger}
+    providers.tmdb_movies = {658: _record(658, "Goldfinger", "1964-09-20")}
+
+    report = enrich_pending(db, settings)
+
+    movie = _get(db, item.id)
+    assert (movie.tmdb_id, movie.title, movie.match_state) == (658, "Goldfinger", MatchState.MATCHED)
+    assert providers.search_queries == ["007 James Bond Goldfinger", "Goldfinger"]
+    assert report.matched == 1
 
 
 def test_local_art_wins_over_provider_art(

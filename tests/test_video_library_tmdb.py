@@ -64,6 +64,7 @@ def test_movie_returns_details_credits_images_and_ids() -> None:
     assert movie is not None
     assert (movie.tmdb_id, movie.imdb_id, movie.title, movie.year) == (603, "tt0133093", "The Matrix", 1999)
     assert movie.original_title is None
+    assert movie.alternative_titles == ["Matriks", "Matrix"]
     assert movie.genres == ["Action", "Science Fiction"]
     assert movie.runtime_s == 136 * 60
     assert movie.rating == 8.2
@@ -84,7 +85,7 @@ def test_movie_returns_details_credits_images_and_ids() -> None:
     assert [c.person for c in movie.credits if c.role == "writer"] == ["Lana Wachowski", "Lilly Wachowski"]
 
     detail = next(r for r in requests if r.url.path == "/3/movie/603")
-    assert detail.url.params["append_to_response"] == "credits,images,external_ids"
+    assert detail.url.params["append_to_response"] == "credits,images,external_ids,alternative_titles"
     assert detail.url.params["api_key"] == "v3-key"
     assert "Authorization" not in detail.headers
 

@@ -124,11 +124,14 @@ class TmdbClient:
         return [c for c in (_candidate(r, config) for r in as_list(data.get("results"))) if c is not None]
 
     def movie(self, tmdb_id: int) -> ProviderMovie | None:
-        """Details, credits, images and external ids of one movie in one request; None when TMDB has no such id."""
+        """Details, credits, images, external ids and alternative titles of one movie in one request.
+
+        None when TMDB has no such id.
+        """
         data = self._get(
             f"/movie/{tmdb_id}",
             {
-                "append_to_response": "credits,images,external_ids",
+                "append_to_response": "credits,images,external_ids,alternative_titles",
                 "language": LANGUAGE,
                 "include_image_language": IMAGE_LANGUAGES,
             },
@@ -224,6 +227,11 @@ def _movie(data: dict[str, Any], config: TmdbImageConfig) -> ProviderMovie | Non
         imdb_id=text(data.get("imdb_id")) or text(as_dict(data.get("external_ids")).get("imdb_id")),
         title=title,
         original_title=original_title if original_title != title else None,
+        alternative_titles=[
+            alt
+            for entry in as_list(as_dict(data.get("alternative_titles")).get("titles"))
+            if (alt := text(entry.get("title")))
+        ],
         year=year_of(data.get("release_date")),
         release_date=text(data.get("release_date")),
         overview=text(data.get("overview")),
