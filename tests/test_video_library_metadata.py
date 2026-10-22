@@ -574,6 +574,21 @@ def test_series_match_fills_seasons_and_existing_episodes_only(
     assert len(providers.requests) == calls
 
 
+def test_series_folder_with_a_bare_year_matches_on_the_retry_without_it(
+    db: LibraryDB, tv: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
+) -> None:
+    pilot = _add_episode(db, tv, "Breaking Bad 2008/Breaking.Bad.S01E01.mkv")
+    series_id = _get(db, pilot.parent_id or 0).parent_id or 0
+    assert (_get(db, series_id).title, _get(db, series_id).year) == ("Breaking Bad 2008", None)
+
+    report = enrich_pending(db, settings)
+
+    series = _get(db, series_id)
+    assert (series.title, series.tvdb_id, series.year) == ("Breaking Bad", 81189, 2008)
+    assert report.matched == 1
+    assert len(providers.api_calls("api4.thetvdb.com/v4/search")) == 2  # full name first, then without the year
+
+
 def test_new_episode_under_a_matched_series_is_filled_on_the_next_run(
     db: LibraryDB, tv: LibraryFolder, settings: LibrarySettings, providers: FakeProviders
 ) -> None:

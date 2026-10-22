@@ -84,6 +84,8 @@ RETRY_UNMATCHED_S = 7 * 24 * 3600.0
 _PROVIDER_OF: dict[ItemKind, ProviderName] = {ItemKind.MOVIE: "tmdb", ItemKind.SERIES: "tvdb"}
 _ARTICLES = frozenset({"the", "a", "an"})
 _TRAILING_ARTICLE_RE = re.compile(r",\s*(?:the|a|an)\s*$", re.IGNORECASE)
+# `Fallout 2024`: a series folder that carries its year without brackets.
+_TRAILING_YEAR = re.compile(r"(?P<title>.+?)\s+(?P<year>(?:19|20)\d{2})")
 
 
 class EnrichReport(BaseModel):
@@ -360,14 +362,24 @@ class _Enricher:
             return client.series(item.tvdb_id)
         if item.match_state is not MatchState.UNMATCHED:
             return None  # nfo and manual items are never searched (TVDB has no IMDb lookup in the client)
-        candidates = client.search_series(item.title, item.year)
-        if not candidates or not _year_ok(item.year, candidates[0].year):
+        record = self._search_series(client, item.title, item.year)
+        if record is None and item.year is None:
+            # Folders like `Fallout 2024` keep the year in the title; the full name is
+            # searched first so titles such as `1883` or `Blade Runner 2049` still win.
+            split = _TRAILING_YEAR.fullmatch(item.title)
+            if split is not None:
+                record = self._search_series(client, split["title"], int(split["year"]))
+        return record
+
+    def _search_series(self, client: TvdbClient, title: str, year: int | None) -> ProviderSeries | None:
+        candidates = client.search_series(title, year)
+        if not candidates or not _year_ok(year, candidates[0].year):
             return None
         top = candidates[0]
         record = client.series(top.provider_id)
         if record is None:
             return None
-        if _same_title(item.title, top.title) or _same_title(item.title, record.original_title):
+        if _same_title(title, top.title) or _same_title(title, record.original_title):
             return record
         return None
 
