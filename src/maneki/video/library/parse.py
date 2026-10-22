@@ -14,7 +14,11 @@ Folder names carry most of the identity in a Plex/Kodi-style library
 - Movies use the nearest movie folder when the file name is uninformative
   (`movie.mkv`, MakeMKV `title_t00.mkv`, obfuscated release names without a
   year). A collection folder (`007.Complete.Set.1962-2015`, `Trilogy`, `Box
-  Set`) holds several movies and never names the one inside.
+  Set`) holds several movies and never names the one inside. When file and
+  folder name the same year, the folder's title wins over a different file
+  title if the movie folder sits in a collection folder (`3.Goldfinger.1964`,
+  its numbered prefix dropped, over `007.James.Bond.Goldfinger.1964`) or if
+  one title runs inside the other (`Kick-Ass 2 (2013)` over guessit's `Ass 2`).
 - Episodes take the series title and year from the series folder (the first
   non-bucket folder under the library folder, `series_folder`) whenever there
   is one, so every file of a show groups under the same key even when file
@@ -210,6 +214,8 @@ _GENERIC_TITLES = frozenset(
 )
 # MakeMKV rips: `title_t00.mkv`, `MOVIE_NAME_t03.mkv`, `VTS_01_1.VOB`.
 _MAKEMKV_STEM_RE = re.compile(r"(?:^|_)t\d{2}$|^title[\s_]*\d{1,3}$|^vts_\d{2}_\d$", re.IGNORECASE)
+# A box set's movie folders carry their place in the set: `3.Goldfinger.1964`, `23. Quantum.of.Solace.2008`.
+_SET_NUMBER_RE = re.compile(r"^\d{1,3}[.)_-]\s*(?=\S)")
 # guessit keys that mark a folder name as a release name rather than a clean title.
 _RELEASE_KEYS = ("season", "episode", "screen_size", "source", "video_codec", "audio_codec", "release_group")
 _SXXEYY_RE = re.compile(r"(?i)(?:\bs\d{1,4}[\s._-]*e\d)|(?:\b\d{1,2}x\d{2,3}\b)")
@@ -326,19 +332,28 @@ def _with_country(title: str, guess: Mapping[str, Any]) -> str:
 # --- movies -----------------------------------------------------------------
 
 
-def _movie_folder(path: PurePath, folder_root: PurePath | None) -> str | None:
+def _movie_folder(path: PurePath, folder_root: PurePath | None) -> tuple[str, bool] | None:
     """Nearest folder above the file that names the movie (skipping `CD1`-style disc folders).
 
     A bucket folder (`A`, `0-9`) or a collection folder (`Complete.Set`)
-    names no movie, and nothing above it does either.
+    names no movie, and nothing above it does either. The flag tells whether
+    the movie folder sits in a collection folder.
     """
-    for name in reversed(_rel_dirs(path, folder_root)):
-        if _DISC_DIR_RE.match(name):
-            continue
-        if is_bucket_dir(name) or _COLLECTION_RE.search(name):
-            return None
-        return name
-    return None
+    dirs = [name for name in _rel_dirs(path, folder_root) if not _DISC_DIR_RE.match(name)]
+    if not dirs or is_bucket_dir(dirs[-1]) or _COLLECTION_RE.search(dirs[-1]):
+        return None
+    in_collection = len(dirs) > 1 and _COLLECTION_RE.search(dirs[-2]) is not None
+    return dirs[-1], in_collection
+
+
+def _runs_inside(a: str, b: str) -> bool:
+    """True when the words of one title are a run of consecutive words of the other."""
+    short, long = sorted((normalize_title(a).split(), normalize_title(b).split()), key=len)
+    return bool(short) and any(long[i : i + len(short)] == short for i in range(len(long) - len(short) + 1))
+
+
+def _same_words(a: str | None, b: str | None) -> bool:
+    return a is not None and b is not None and normalize_title(a) == normalize_title(b)
 
 
 def parse_movie(path: PurePath, folder_root: PurePath | None = None) -> ParsedMovie:
@@ -357,11 +372,25 @@ def parse_movie(path: PurePath, folder_root: PurePath | None = None) -> ParsedMo
     edition = ", ".join(str(e) for e in edition_raw) if isinstance(edition_raw, list) else _text(edition_raw)
     part = _first_int(guess.get("part")) or _first_int(guess.get("cd"))
 
-    folder = _movie_folder(path, folder_root)
-    if folder is not None:
+    found = _movie_folder(path, folder_root)
+    if found is not None:
+        folder, in_collection = found
         folder_title, folder_year = _parse_folder(folder, "movie")
+        if in_collection and _SET_NUMBER_RE.match(folder) and not _same_words(folder_title, title):
+            # `3.Goldfinger.1964`: the number is the movie's place in the set, unless the
+            # file name starts with it too (`2.Fast.2.Furious.2003`).
+            folder_title, folder_year = _parse_folder(_SET_NUMBER_RE.sub("", folder), "movie")
         file_uninformative = _is_generic(title, path.stem)
-        if folder_title and (file_uninformative or (year is None and folder_year is not None)):
+        # Same year, other words: the folder names this movie better than a scene file name does.
+        better_folder = (
+            folder_title is not None
+            and title is not None
+            and year is not None
+            and folder_year == year
+            and not _same_words(folder_title, title)
+            and (in_collection or _runs_inside(folder_title, title))
+        )
+        if folder_title and (file_uninformative or (year is None and folder_year is not None) or better_folder):
             title = folder_title
             year = folder_year if folder_year is not None else year
 

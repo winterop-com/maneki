@@ -353,6 +353,35 @@ BUCKET_MOVIE_CASES: list[tuple[str, str, int | None]] = [
     ("A/movie.mkv", "movie", None),
     ("H/Heat.1995.1080p.BluRay.x264-GRP/grp-heat-1080p.mkv", "Heat", 1995),
     ("H/Heat (1995)/title_t00.mkv", "Heat", 1995),
+    # A box set's numbered movie folder names the movie better than the scene file name.
+    (f"{BOND}/3.Goldfinger.1964/007.James.Bond.Goldfinger.1964.1080p.BluRay.x264.AC3-Ozlem.mp4", "Goldfinger", 1964),
+    (f"{BOND}/14.Octopussy.1983/James.Bond.007.Octopussy.1983.1080p.BluRay.x264.AAC-Ozlem.mp4", "Octopussy", 1983),
+    (
+        f"{BOND}/23. Quantum.of.Solace.2008/007.James.Bond.Quantum.of.Solace.2008.1080p.BluRay.x264.AAC-Ozlem.mp4",
+        "Quantum of Solace",
+        2008,
+    ),
+    # The release's file name itself lost "Man".
+    (
+        f"{BOND}/9.The.Man.with.the.Golden.Gun.1974/007.James.Bond.The.with.the.Golden.Gun.1974.1080p.BluRay.x264.AC3-Ozlem.mp4",
+        "The Man with the Golden Gun",
+        1974,
+    ),
+    # Another year in the folder: the file keeps its own title.
+    (f"{BOND}/4.Thunderball.1965/007.James.Bond.Thunderball.1983.mkv", "007 James Bond Thunderball", 1983),
+    # The set number is part of the title when the file name has it too.
+    ("F/Fast Saga Collection/2.Fast.2.Furious.2003/2.Fast.2.Furious.2003.1080p.mkv", "2 Fast 2 Furious", 2003),
+    # Same year and one title runs inside the other: the folder's fuller title wins over guessit's.
+    ("K/Kick-Ass 2 (2013) [1080p]/Kick-Ass.2.2013.1080p.BluRay.x264.YIFY.mp4", "Kick-Ass 2", 2013),
+    (
+        "M/Mission Impossible - Dead Reckoning Part One (2023) [1080p] [WEBRip] [5.1] [YTS.MX]/"
+        "Mission.Impossible.-.Dead.Reckoning.Part.One.2023.1080p.WEBRip.x264.AAC5.1-[YTS.MX].mp4",
+        "Mission Impossible - Dead Reckoning Part One",
+        2023,
+    ),
+    ("G/Goldfinger (1964)/007.James.Bond.Goldfinger.1964.1080p.mkv", "Goldfinger", 1964),
+    # A same-year folder with other words (a franchise folder) never renames the file's movie.
+    ("M/Marvel (2008)/Iron.Man.2008.1080p.mkv", "Iron Man", 2008),
 ]
 
 
