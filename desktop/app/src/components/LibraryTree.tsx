@@ -46,7 +46,9 @@ export function useLibraryBody(): RailBody | undefined {
     return {
         title: 'Artists',
         // The top bar's field keeps `/`: one key, one field.
-        search: <SearchField value={typed} onChange={setTyped} placeholder={FIND_LABEL} shortcut={false} />,
+        search: (
+            <SearchField value={typed} onValueChange={setTyped} placeholder={FIND_LABEL} shortcut={false} />
+        ),
         content: (
             <LibraryTree
                 credentials={credentials}
@@ -144,7 +146,7 @@ function LibraryTree({
             nodes={nodes}
             selected={choice.selected}
             defaultExpanded={expanded}
-            onSelect={(ids) => {
+            onSelectedChange={(ids) => {
                 const id = ids[0]
                 if (id === undefined) return
                 const to = nodePath(id)

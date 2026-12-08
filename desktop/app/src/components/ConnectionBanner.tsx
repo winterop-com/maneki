@@ -50,7 +50,7 @@ export function ConnectionBanner() {
         <Banner
             tone="critical"
             icon={<WifiOff className="size-4 shrink-0" aria-hidden />}
-            onDismiss={dismissRefusal}
+            onOpenChange={dismissRefusal}
             words={{ dismiss: DISMISS_LABEL }}
             actions={
                 <Button
