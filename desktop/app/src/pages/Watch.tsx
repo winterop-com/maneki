@@ -668,7 +668,7 @@ function Watch({ id }: { id: string }) {
                                         headline={verdict.text}
                                         tone={STREAM_TONE[verdict.level]}
                                         rows={streamRows(frame, video.id)}
-                                        onOpenChange={toggleStats}
+                                        onOpenChange={setStats}
                                         words={{ close: 'Close the stream stats' }}
                                         // Under the screen's own strip while theater floats it over the picture.
                                         className={cn(theater && !filled && 'mt-12')}
