@@ -734,12 +734,10 @@ function leftAt(positionS: number): BookDetail {
 
 /** What the server was told about the place, in the order it was told. */
 function saves(): { position_s: number; finished?: boolean }[] {
-    return (
-        asked
-            // A save carries a body; asking where the book was left does not.
-            .filter((one) => one.path.includes('/progress') && one.body !== undefined)
-            .map((one) => one.body as { position_s: number; finished?: boolean })
-    )
+    return asked
+        // A save carries a body; asking where the book was left does not.
+        .filter((one) => one.path.includes('/progress') && one.body !== undefined)
+        .map((one) => one.body as { position_s: number; finished?: boolean })
 }
 
 describe('playing a book', () => {
