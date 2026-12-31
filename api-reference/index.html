@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -57,7 +57,7 @@
     
       <link rel="stylesheet" href="../stylesheets/claude.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -7043,8 +7043,7 @@ album has no <code>ALBUM</code> tag and we have to lean on the folder name.</p>
 <details class="strip-order" open>
   <summary>Strip order</summary>
   <ol>
-<li>Edition annotations (<code>(Deluxe Edition)</code>, <code>[Remastered]</code>, <code>(2018
-   Reissue)</code>, <code>(40th Anniversary Edition)</code>) — these would otherwise
+<li>Edition annotations (<code>(Deluxe Edition)</code>, <code>[Remastered]</code>, <code>(2018 Reissue)</code>, <code>(40th Anniversary Edition)</code>) — these would otherwise
    leak into <code>_FOLDER_YEAR_RE</code> and pollute the year pick.</li>
 <li>Year extraction from any remaining <code>(YYYY)</code> / bare digits.</li>
 <li>Codec/quality tags (<code>[FLAC]</code>, <code>[16Bit-44.1kHz]</code>).</li>

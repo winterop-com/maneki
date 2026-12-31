@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -57,7 +57,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/claude.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -2039,7 +2039,8 @@ local file (HTTP buffer fill), then steady-state is real-time.</p>
 <li><strong>Seek scrubber</strong> — Amperfy uses the Subsonic <code>transcodeOffset</code>
   extension (which maneki advertises) for accurate mid-track resume.</li>
 <li><strong>Search</strong> — <code>/audio/rest/search3</code> matches against artist, album, and track
-  titles.</li>
+  titles. An empty query gives all the music, page by page, for a client that
+  copies the library.</li>
 </ul>
 <h2 id="6-optional-browse-play-locally-on-the-mac">6. Optional: browse + play locally on the Mac<a class="headerlink" href="#6-optional-browse-play-locally-on-the-mac" title="Permanent link">&para;</a></h2>
 <p><code>maneki serve</code> mounts the web client at the same origin as the API (<code>--no-ui</code> leaves it out).
