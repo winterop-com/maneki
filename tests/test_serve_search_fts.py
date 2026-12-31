@@ -130,11 +130,11 @@ def test_search3_quote_in_query_does_not_break(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not search_index.fts5_available(), reason="SQLite built without FTS5")
-def test_search3_empty_query_returns_empty(tmp_path: Path) -> None:
+def test_search3_empty_query_gives_the_library(tmp_path: Path) -> None:
     cl = _client(tmp_path, [_album(tmp_path, "X", "Y", year="2020", tracks=["T"])])
     body = cl.get("/rest/search3", params=_params(query="   ")).json()
     result = body["subsonic-response"]["searchResult3"]
-    assert result == {"artist": [], "album": [], "song": []}
+    assert [(kind, len(rows)) for kind, rows in result.items()] == [("artist", 1), ("album", 1), ("song", 1)]
 
 
 @pytest.mark.skipif(not search_index.fts5_available(), reason="SQLite built without FTS5")
