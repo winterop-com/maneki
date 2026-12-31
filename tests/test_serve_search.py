@@ -80,10 +80,29 @@ def test_search3_multi_token_and_match(tmp_path: Path) -> None:
     assert body_no_match["searchResult3"]["album"] == []
 
 
-def test_search3_empty_query_returns_empty(tmp_path: Path) -> None:
-    body = _client(tmp_path).get("/rest/search3", params=_params(query="   ")).json()["subsonic-response"]
-    result = body["searchResult3"]
-    assert result == {"artist": [], "album": [], "song": []}
+def test_search3_empty_query_gives_every_page_of_the_library(tmp_path: Path) -> None:
+    """OpenSubsonic: an empty query returns all the data, so that a client can copy the library."""
+    client = _client(tmp_path)
+    for query in ("", '""'):
+        found: dict[str, list[str]] = {"artist": [], "album": [], "song": []}
+        for offset in range(0, 8, 2):
+            page = {f"{kind}{word}": n for kind in found for word, n in (("Count", 2), ("Offset", offset))}
+            body = client.get("/rest/search3", params=_params(query=query, **page)).json()["subsonic-response"]
+            for kind, names in found.items():
+                rows = body["searchResult3"][kind]
+                assert len(rows) <= 2
+                names.extend(row.get("title") or row["name"] for row in rows)
+        assert found["artist"] == ["ABBA", "Beck"]
+        assert sorted(found["album"]) == ["Arrival", "Sea Change", "Super Trouper"]
+        # the songs of an album are together, and no song comes two times
+        assert found["song"] == [
+            "Dancing Queen",
+            "Money Money Money",
+            "Super Trouper",
+            "The Winner Takes It All",
+            "The Golden Age",
+            "Lost Cause",
+        ]
 
 
 def test_search3_pagination(tmp_path: Path) -> None:

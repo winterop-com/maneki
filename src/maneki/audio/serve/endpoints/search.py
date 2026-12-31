@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable, Iterable
+from itertools import islice
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -55,6 +57,39 @@ def book_matches(query: str, *fields: str | None) -> bool:
         return False
     haystack = " ".join(_fold_for_search(f) for f in fields if f)
     return all(token in haystack for token in tokens)
+
+
+def _wants_everything(query: str) -> bool:
+    """Whether a query is empty. Some clients send two quotation marks for that."""
+    return not query.strip().strip("\"'")
+
+
+def _everything(
+    cache: IndexCache,
+    *,
+    artist_count: int,
+    album_count: int,
+    song_count: int,
+    artist_offset: int = 0,
+    album_offset: int = 0,
+    song_offset: int = 0,
+) -> dict[str, list[dict]]:
+    """One page of all artists, albums and songs, for a client that copies the library.
+
+    The order is the one of the index, so it stays the same from page to page. The songs of an
+    album are together.
+    """
+
+    def page[T](all_of_them: Iterable[T], offset: int, count: int, payload: Callable[[T], dict]) -> list[dict]:
+        return [payload(one) for one in islice(all_of_them, offset, offset + count)]
+
+    return {
+        "artist": page(cache.artists_by_id, artist_offset, artist_count, lambda ar_id: artist_summary(cache, ar_id)),
+        "album": page(
+            cache.albums_by_id.values(), album_offset, album_count, lambda album: album_payload(album, with_songs=False)
+        ),
+        "song": page(cache.tracks_by_id.values(), song_offset, song_count, lambda pair: song_payload(*pair)),
+    }
 
 
 def _search(
@@ -137,17 +172,21 @@ async def search3(
     albumOffset: int = Query(default=0, ge=0),
     songOffset: int = Query(default=0, ge=0),
 ) -> dict:
-    """Modern (ID3) search across the cached index. Multi-token AND, case-insensitive."""
-    result = _search(
-        _get_cache(request),
-        query=query,
-        artist_count=artistCount,
-        album_count=albumCount,
-        song_count=songCount,
-        artist_offset=artistOffset,
-        album_offset=albumOffset,
-        song_offset=songOffset,
-    )
+    """Modern (ID3) search across the cached index. Multi-token AND, case-insensitive.
+
+    An empty query gives all the music, page by page, as OpenSubsonic wants it. It gives no
+    audiobooks: they are in a music folder of their own.
+    """
+    page = {
+        "artist_count": artistCount,
+        "album_count": albumCount,
+        "song_count": songCount,
+        "artist_offset": artistOffset,
+        "album_offset": albumOffset,
+        "song_offset": songOffset,
+    }
+    cache = _get_cache(request)
+    result = _everything(cache, **page) if _wants_everything(query) else _search(cache, query=query, **page)
     stars = _get_stars(request)
     for entry in result.get("artist", []):
         stars.enrich(entry)

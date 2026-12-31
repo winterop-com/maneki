@@ -285,7 +285,8 @@ Try the things you'd expect from a Subsonic client:
 - **Seek scrubber** — Amperfy uses the Subsonic `transcodeOffset`
   extension (which maneki advertises) for accurate mid-track resume.
 - **Search** — `/audio/rest/search3` matches against artist, album, and track
-  titles.
+  titles. An empty query gives all the music, page by page, for a client that
+  copies the library.
 
 ## 6. Optional: browse + play locally on the Mac
 
