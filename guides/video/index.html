@@ -2052,7 +2052,16 @@ Point maneki at a browser you're signed into YouTube with:</p>
 <p>(Equivalently <code>[media] youtube_cookies_from_browser</code> / <code>youtube_cookiefile</code> in
 the config file.) Default playback quality is <code>[media] youtube_max_height</code>
 (1080p); the in-player menu overrides it per stream.</p>
-<p>Known limits: no YouTube subtitles, no automatic new-upload polling (use the
+<p>Subtitles are in the captions menu of the player: the ones an uploader wrote,
+or the automatic ones in the language that is spoken. YouTube's machine
+translations of the automatic ones are left out. They are off until you select
+them.</p>
+<ul>
+<li><code>GET /video/api/youtube/videos/{id}/subtitles</code> lists the tracks.</li>
+<li><code>GET /video/api/youtube/videos/{id}/subtitles/{key}</code> is one track as WebVTT.
+  The key is a language such as <code>en</code>, or <code>auto-en</code> for an automatic track.</li>
+</ul>
+<p>Known limits: no automatic new-upload polling (use the
 refresh button), and a very long watch can outlive a stream URL's ~6 h
 expiry. yt-dlp tracks YouTube closely — keep it current if extraction breaks.</p>
 <h2 id="browser-compatibility">Browser compatibility<a class="headerlink" href="#browser-compatibility" title="Permanent link">&para;</a></h2>
