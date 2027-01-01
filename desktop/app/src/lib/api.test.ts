@@ -100,6 +100,7 @@ function everyMediaUrl(): string[] {
         video.statsStreamUrl(),
         youtube.hlsUrl('yt1'),
         youtube.hlsUrl('yt1', 720),
+        youtube.subtitleUrl('yt1', 'youtube:auto-en'),
     ]
 }
 
@@ -136,6 +137,9 @@ describe('the builders that hand an address to the browser', () => {
         // The video builders' own `token` is a cache-busting version, not this one.
         expect(new URL(video.thumbnailUrl('v1', 7)).searchParams.get('v')).toBe('7')
         expect(new URL(youtube.hlsUrl('yt1', 720)).searchParams.get('h')).toBe('720')
+        expect(new URL(youtube.subtitleUrl('yt1', 'youtube:auto-en')).pathname).toMatch(
+            /\/youtube\/videos\/yt1\/subtitles\/auto-en$/,
+        )
     })
 })
 

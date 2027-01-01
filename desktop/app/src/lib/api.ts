@@ -280,6 +280,11 @@ export const youtube = {
     /** One video's title and length, which is what a deep link into the player has to ask for. */
     video: (videoId: string): Promise<YouTubeVideo> =>
         request(`${videoMount}/youtube/videos/${encodeURIComponent(videoId)}`),
+    /** The subtitles of a video. Cheap after `video`, whose answer the server keeps. */
+    subtitles: (videoId: string): Promise<VideoSubtitleTrack[]> =>
+        request(`${videoMount}/youtube/videos/${encodeURIComponent(videoId)}/subtitles`),
+    subtitleUrl: (videoId: string, trackId: string): string =>
+        mediaUrl(subtitlePath(`${videoMount}/youtube`, videoId, trackId)),
     /** The heights this server offers and the one it uses when asked for none. */
     quality: (): Promise<YouTubeQuality> => request(`${videoMount}/youtube/quality`),
     /** The HLS manifest, capped at `height` when one was chosen and at the server's when not. */

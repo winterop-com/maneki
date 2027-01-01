@@ -304,6 +304,15 @@ def test_json_route_401_when_the_token_is_only_in_the_url(authed_client: TestCli
     assert authed_client.post(f"/video/api/scan?token={token}").status_code == 401
 
 
+def test_a_youtube_subtitle_track_takes_the_token_from_the_url() -> None:
+    """A <track src> has no header. Its listing is JSON, which does."""
+    track = "/video/api/youtube/videos/zzz/subtitles/auto-en"
+    assert accepts_media_token("GET", track)
+    assert not accepts_media_token("POST", track)
+    assert not accepts_media_token("GET", "/video/api/youtube/videos/zzz/subtitles")
+    assert not accepts_media_token("GET", "/video/api/youtube/videos/zzz")
+
+
 def test_books_media_route_takes_the_token_from_the_url(books_client: TestClient) -> None:
     """No such book — but a 404 is the mount answering, which is what past the door looks like."""
     token = _token(books_client)

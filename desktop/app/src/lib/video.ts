@@ -262,11 +262,13 @@ export function neighbours(videos: readonly VideoEntry[], id: string): Neighbour
  *
  * The server takes a language tag for a sidecar and `embed-<index>` for a stream inside the
  * file, while the listing hands back `sidecar:<lang>` and `embed:<index>`. One colon becomes
- * one hyphen; anything else is passed through, so a track kind this client was built before
+ * one hyphen. A track of YouTube goes by the key after its colon, such as `en` or `auto-en`.
+ * Anything else is passed through, so a track kind this client was built before
  * still reaches the endpoint that knows about it.
  */
 export function subtitleKey(trackId: string): string {
     if (trackId.startsWith('sidecar:')) return trackId.slice('sidecar:'.length)
+    if (trackId.startsWith('youtube:')) return trackId.slice('youtube:'.length)
     if (trackId.startsWith('embed:')) return `embed-${trackId.slice('embed:'.length)}`
     return trackId
 }
