@@ -1,6 +1,5 @@
 import {
     AudioLines,
-    Cat,
     Gauge,
     FastForward,
     Keyboard,
@@ -563,7 +562,6 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Shell
                 rail={
                     <Rail
-                        mark={<Cat className="size-4" aria-hidden />}
                         name="maneki"
                         markHref={homePath(caps)}
                         groups={rail}
