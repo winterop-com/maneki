@@ -7,10 +7,13 @@ hand-off, not yt-dlp itself.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import tempfile
 from pathlib import Path
 from typing import cast
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
@@ -404,3 +407,127 @@ def test_a_youtube_segment_refused_twice_is_a_502_with_a_sentence(
     r = client.get("/api/youtube/videos/zzz/hls/seg-0000.ts")
     assert r.status_code == 502
     assert "YouTube" in r.json()["detail"]
+
+
+_TIMEDTEXT = "https://www.youtube.com/api/timedtext?v=zzz"
+
+
+def _formats(url: str, name: str) -> list[dict[str, str]]:
+    return [{"ext": "srv1", "url": url + "&fmt=srv1"}, {"ext": "json3", "url": url + "&fmt=json3", "name": name}]
+
+
+def test_only_the_spoken_language_of_the_automatic_subtitles_is_kept() -> None:
+    """YouTube translates its automatic track into some 150 languages, each one an entry."""
+    auto = {
+        "en-orig": _formats(f"{_TIMEDTEXT}&kind=asr&lang=en", "English (Original)"),
+        "en": _formats(f"{_TIMEDTEXT}&kind=asr&lang=en", "English"),
+        "nb": _formats(f"{_TIMEDTEXT}&kind=asr&lang=en&tlang=nb", "Norwegian"),
+    }
+    tracks = youtube._subtitle_tracks({"automatic_captions": auto})
+    assert [(t.key, t.lang, t.label) for t in tracks] == [("auto-en", "en", "English (automatic)")]
+
+    written = {
+        "live_chat": [{"ext": "json", "url": "https://www.youtube.com/watch?v=zzz"}],
+        "de": _formats(f"{_TIMEDTEXT}&lang=de", "German"),
+        "en": _formats(f"{_TIMEDTEXT}&lang=en", "English"),
+    }
+    tracks = youtube._subtitle_tracks({"subtitles": written, "automatic_captions": auto})
+    assert [(t.key, t.auto) for t in tracks] == [("de", False), ("en", False)]
+    assert youtube._subtitle_tracks({"subtitles": None}) == []
+
+
+def test_youtube_subtitles_become_webvtt() -> None:
+    events = [
+        {"tStartMs": 0, "dDurationMs": 9000, "id": 1},
+        {"tStartMs": 1200, "dDurationMs": 4000, "segs": [{"utf8": "Salt & "}, {"utf8": "<cedar>\n\non the quay"}]},
+        {"tStartMs": 3000, "aAppend": 1, "segs": [{"utf8": "\n"}]},
+        {"tStartMs": 3_605_010, "dDurationMs": 500, "segs": [{"utf8": "the end"}]},
+        {"tStartMs": 3010, "dDurationMs": 2000, "segs": [{"utf8": "and then"}]},
+    ]
+    words = youtube.json3_to_vtt(json.dumps({"events": events}), auto=True)
+    assert words == (
+        "WEBVTT\n\n"
+        "00:00:01.200 --> 00:00:03.010\nSalt &amp; &lt;cedar&gt;\non the quay\n\n"
+        "00:00:03.010 --> 00:00:05.010\nand then\n\n"
+        "01:00:05.010 --> 01:00:05.510\nthe end\n"
+    )
+    # Two people can speak at the same time in subtitles that a person wrote.
+    assert "00:00:01.200 --> 00:00:05.200" in youtube.json3_to_vtt(json.dumps({"events": events}), auto=False)
+    for bad in ("", "<html>", "[]", '{"events": [1]}'):
+        with pytest.raises(youtube.YouTubeError):
+            youtube.json3_to_vtt(bad, auto=False)
+
+
+def test_youtube_subtitles_are_listed_and_served(
+    monkeypatch: pytest.MonkeyPatch, client_and_registry: tuple[TestClient, UserRegistry]
+) -> None:
+    client, _ = client_and_registry
+    caps: list[int] = []
+    track = youtube.SubtitleTrack(
+        key="auto-en", lang="en", label="English (automatic)", auto=True, url=f"{_TIMEDTEXT}&signature=hush"
+    )
+
+    async def fake_resolve(video_id: str, *, max_height: int = 1080) -> youtube.ResolvedStream:
+        caps.append(max_height)
+        return _stream(video_id, "https://v.example/x").model_copy(update={"subtitles": [track]})
+
+    async def fake_fetch(asked: youtube.SubtitleTrack) -> str:
+        assert asked == track
+        return "WEBVTT\n"
+
+    monkeypatch.setattr(youtube, "resolve_stream", fake_resolve)
+    monkeypatch.setattr(youtube, "fetch_subtitles", fake_fetch)
+    listed = client.get("/api/youtube/videos/zzz/subtitles")
+    assert listed.json() == [
+        {
+            "track_id": "youtube:auto-en",
+            "kind": "youtube",
+            "lang": "en",
+            "label": "English (automatic)",
+            "format": "vtt",
+            "default": False,
+            "url": "/api/youtube/videos/zzz/subtitles/auto-en",
+        }
+    ]
+    # The address YouTube signed stays on the server.
+    assert "hush" not in listed.text
+    got = client.get("/api/youtube/videos/zzz/subtitles/auto-en")
+    assert got.text == "WEBVTT\n"
+    assert got.headers["content-type"] == "text/vtt; charset=utf-8"
+    assert client.get("/api/youtube/videos/zzz/subtitles/de").status_code == 404
+    assert set(caps) == {1080}
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, answer: httpx2.Response) -> list[str]:
+    asked: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        asked.append(str(request.url))
+        return answer
+
+    real = httpx2.AsyncClient
+    monkeypatch.setattr(
+        httpx2, "AsyncClient", lambda **options: real(transport=httpx2.MockTransport(handler), **options)
+    )
+    return asked
+
+
+def test_subtitles_are_fetched_once_and_only_from_youtube(monkeypatch: pytest.MonkeyPatch) -> None:
+    events = {"events": [{"tStartMs": 0, "dDurationMs": 1000, "segs": [{"utf8": "hello"}]}]}
+    asked = _answers(monkeypatch, httpx2.Response(200, json=events))
+    track = youtube.SubtitleTrack(key="en", lang="en", label="English", url=f"{_TIMEDTEXT}&once=1")
+    assert "hello" in asyncio.run(youtube.fetch_subtitles(track))
+    assert "hello" in asyncio.run(youtube.fetch_subtitles(track))
+    assert len(asked) == 1
+    for url in ("http://www.youtube.com/api/timedtext", "https://evil.test/api/timedtext", "https://www.youtube.com/x"):
+        with pytest.raises(youtube.YouTubeError):
+            asyncio.run(youtube.fetch_subtitles(track.model_copy(update={"url": url})))
+    assert len(asked) == 1
+
+
+def test_subtitles_that_youtube_refuses_do_not_tell_the_signed_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    _answers(monkeypatch, httpx2.Response(429))
+    track = youtube.SubtitleTrack(key="en", lang="en", label="English", url=f"{_TIMEDTEXT}&signature=hush")
+    with pytest.raises(youtube.YouTubeError) as refused:
+        asyncio.run(youtube.fetch_subtitles(track))
+    assert "hush" not in str(refused.value)

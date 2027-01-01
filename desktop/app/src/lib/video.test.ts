@@ -201,6 +201,10 @@ describe('subtitleKey', () => {
         expect(subtitleKey('embed:12')).toBe('embed-12')
     })
 
+    it('takes the key out of a track of YouTube', () => {
+        expect(subtitleKey('youtube:auto-en')).toBe('auto-en')
+    })
+
     it('passes a shape it does not know through untouched', () => {
         expect(subtitleKey('forced-en')).toBe('forced-en')
     })

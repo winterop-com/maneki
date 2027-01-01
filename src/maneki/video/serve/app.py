@@ -964,6 +964,46 @@ def create_app(
             thumbnail_url=youtube.thumbnail_url(video_id),
         )
 
+    async def _youtube_subtitles(video_id: str) -> list[youtube.SubtitleTrack]:
+        """The tracks of a video. Its metadata uses the same cached resolution."""
+        try:
+            resolved = await youtube.resolve_stream(video_id, max_height=_clamp_max_height(None))
+        except youtube.YouTubeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return resolved.subtitles
+
+    @app.get("/api/youtube/videos/{video_id}/subtitles")
+    async def youtube_subtitles(video_id: str) -> list[dict[str, object]]:
+        """The subtitle tracks of a YouTube video, in the shape the local ones have.
+
+        After a call for the metadata this asks YouTube for nothing. No track is
+        the default, because nobody put these beside the video to be shown.
+        """
+        return [
+            {
+                "track_id": f"youtube:{track.key}",
+                "kind": "youtube",
+                "lang": track.lang,
+                "label": track.label,
+                "format": "vtt",
+                "default": False,
+                "url": f"/api/youtube/videos/{video_id}/subtitles/{track.key}",
+            }
+            for track in await _youtube_subtitles(video_id)
+        ]
+
+    @app.get("/api/youtube/videos/{video_id}/subtitles/{key}")
+    async def youtube_subtitle(video_id: str, key: str) -> Response:
+        """One subtitle track of a YouTube video as WebVTT."""
+        track = next((t for t in await _youtube_subtitles(video_id) if t.key == key), None)
+        if track is None:
+            raise HTTPException(status_code=404, detail=f"no subtitle {key!r}")
+        try:
+            body = await youtube.fetch_subtitles(track)
+        except youtube.YouTubeError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return Response(content=body, media_type="text/vtt; charset=utf-8")
+
     @app.get("/api/youtube/videos/{video_id}/hls/{filename}")
     async def youtube_hls_file(video_id: str, filename: str, request: Request, h: int = 0) -> Response:
         """Serve a YouTube video's HLS manifest / segments via the shared pipeline.

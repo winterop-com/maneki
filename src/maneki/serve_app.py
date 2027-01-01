@@ -582,6 +582,7 @@ _MEDIA_TOKEN_PATHS: tuple[re.Pattern[str], ...] = (
     # <track src>: one subtitle track as WebVTT. The listing above it
     # (/subtitles, no key) is JSON and stays on the header.
     re.compile(r"^/video/api/videos/[^/]+/subtitles/[^/]+$"),
+    re.compile(r"^/video/api/youtube/videos/[^/]+/subtitles/[^/]+$"),
     # The stats EventSource, which cannot set a header either.
     re.compile(r"^/video/api/stats/stream$"),
     # <img src> for a book's cover and <audio src> for its files.

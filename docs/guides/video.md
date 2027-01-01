@@ -263,7 +263,16 @@ MANEKI_YT_COOKIEFILE=/path/to/cookies.txt
 the config file.) Default playback quality is `[media] youtube_max_height`
 (1080p); the in-player menu overrides it per stream.
 
-Known limits: no YouTube subtitles, no automatic new-upload polling (use the
+Subtitles are in the captions menu of the player: the ones an uploader wrote,
+or the automatic ones in the language that is spoken. YouTube's machine
+translations of the automatic ones are left out. They are off until you select
+them.
+
+- `GET /video/api/youtube/videos/{id}/subtitles` lists the tracks.
+- `GET /video/api/youtube/videos/{id}/subtitles/{key}` is one track as WebVTT.
+  The key is a language such as `en`, or `auto-en` for an automatic track.
+
+Known limits: no automatic new-upload polling (use the
 refresh button), and a very long watch can outlive a stream URL's ~6 h
 expiry. yt-dlp tracks YouTube closely — keep it current if extraction breaks.
 

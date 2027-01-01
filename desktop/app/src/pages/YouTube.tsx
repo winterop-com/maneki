@@ -1,5 +1,5 @@
 import { ChevronLeft, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { Skeleton } from '@/components/Skeleton'
@@ -20,9 +20,9 @@ import { clearScreenStatus, setScreenStatus, type StatusTone } from '@/lib/scree
 import { sessionStore } from '@/lib/session'
 import { cyclesRepeat, opensLyrics, seeks, togglesShuffle, type FocusedField } from '@/lib/shortcuts'
 import { countsHeld, rememberCounts, uncounted } from '@/lib/youtube-counts'
-import type { YouTubeChannel, YouTubeTab, YouTubeVideo } from '@/lib/types'
+import type { VideoSubtitleTrack, YouTubeChannel, YouTubeTab, YouTubeVideo } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { PLAY_RETRIES, STALL_AFTER_MS } from '@/lib/video'
+import { PLAY_RETRIES, preferredSubtitles, STALL_AFTER_MS, subtitleLabel } from '@/lib/video'
 import {
     AUTO_HEIGHT,
     countsSummary,
@@ -651,6 +651,36 @@ function Watch({ id }: { id: string }) {
         }
     }, [id])
 
+    // The subtitles, once the video is resolved: the server then has them, and a second resolve
+    // at the same time would be a second yt-dlp run. Without them there is no captions menu.
+    const ready = held !== null && held.value !== null
+    const [tracks, setTracks] = useState<{ id: string; all: VideoSubtitleTrack[] } | null>(null)
+    useEffect(() => {
+        if (!ready) return
+        let live = true
+        youtubeApi.subtitles(id).then(
+            (all) => {
+                if (live) setTracks({ id, all })
+            },
+            () => {
+                // An older server has no such call, and the video plays without subtitles.
+            },
+        )
+        return () => {
+            live = false
+        }
+    }, [id, ready])
+    const subtitles = useMemo(
+        () =>
+            preferredSubtitles(tracks?.id === id ? tracks.all : []).map((track) => ({
+                label: subtitleLabel(track.track_id, track.lang, track.label),
+                src: youtubeApi.subtitleUrl(id, track.track_id),
+                lang: track.lang,
+                default: track.default,
+            })),
+        [id, tracks],
+    )
+
     useScreenNote(held === null ? 'resolving the stream' : null, video?.title ?? null)
 
     /**
@@ -827,6 +857,7 @@ function Watch({ id }: { id: string }) {
                             youtubeApi.hlsUrl(id, height === AUTO_HEIGHT ? undefined : height),
                         )}
                         poster={youtubeApi.posterUrl(id)}
+                        tracks={subtitles}
                         autoPlay={pausedFor !== `${id}:${String(height)}`}
                         preload="auto"
                         startAt={carried ?? undefined}

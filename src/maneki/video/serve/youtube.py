@@ -27,13 +27,16 @@ segment ffmpeg failure is a follow-up.
 from __future__ import annotations
 
 import asyncio
+import html
+import json
 import logging
 import os
 import time
 from threading import RLock
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+import httpx2
 import yt_dlp
 from pydantic import BaseModel, ConfigDict
 from yt_dlp.utils import DownloadError
@@ -179,6 +182,23 @@ class ChannelListing(BaseModel):
     videos: list[ChannelVideo]
 
 
+class SubtitleTrack(BaseModel):
+    """One subtitle track of a video.
+
+    `key` names it in our URL: the language tag, with `auto-` before it when
+    YouTube made the track from the sound. `url` is the signed address of its
+    `json3` form, which stays on the server.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    key: str
+    lang: str
+    label: str
+    auto: bool = False
+    url: str
+
+
 class ResolvedStream(BaseModel):
     """Direct googlevideo URLs for one video, ready to hand to ffmpeg.
 
@@ -200,6 +220,8 @@ class ResolvedStream(BaseModel):
     # Actual height of the chosen video stream, so the transcoder sizes its
     # bitrate to the real output resolution.
     height: int | None = None
+    # The same extraction names the subtitles, so listing them costs no request.
+    subtitles: list[SubtitleTrack] = []
 
 
 def canonical_channel_url(channel_id: str, tab: ChannelTab = "videos") -> str:
@@ -275,6 +297,7 @@ class _TTLCache:
 
 _channel_cache = _TTLCache(_CHANNEL_TTL_S)
 _stream_cache = _TTLCache(_STREAM_TTL_S)
+_subtitle_cache = _TTLCache(_STREAM_TTL_S)
 
 
 def _auth_opts() -> dict[str, Any]:
@@ -394,6 +417,114 @@ def _list_channel_sync(url: str, tab: ChannelTab, limit: int) -> ChannelListing:
     return ChannelListing(channel=channel, videos=videos)
 
 
+# The one address YouTube serves subtitles from. The URL comes out of yt-dlp rather
+# than from a caller, but what the server fetches is still checked against it.
+_SUBTITLE_HOST = "www.youtube.com"
+_SUBTITLE_PATH = "/api/timedtext"
+_SUBTITLE_TIMEOUT_S = 15.0
+
+_AUTO_PREFIX = "auto-"
+# yt-dlp puts this after the language of the track YouTube made from the sound.
+_ORIGINAL_SUFFIX = "-orig"
+
+
+def _subtitle_tracks(info: dict[str, Any]) -> list[SubtitleTrack]:
+    """The tracks of an info dict: the ones an uploader wrote, then the automatic one.
+
+    YouTube offers the automatic track in some 150 machine translations. Only
+    the language that is spoken is kept, and not when the uploader wrote that
+    language too.
+    """
+    tracks: list[SubtitleTrack] = []
+    written: set[str] = set()
+    for field, auto in (("subtitles", False), ("automatic_captions", True)):
+        for tag, formats in (info.get(field) or {}).items():
+            source = next((f for f in formats or [] if f.get("ext") == "json3" and f.get("url")), None)
+            # `live_chat` is a replay of the chat, in a form of its own.
+            if source is None or tag == "live_chat":
+                continue
+            url = str(source["url"])
+            lang = str(tag).removesuffix(_ORIGINAL_SUFFIX) if auto else str(tag)
+            if auto and ("tlang" in parse_qs(urlparse(url).query) or lang in written):
+                continue
+            written.add(lang)
+            name = str(source.get("name") or lang).removesuffix(" (Original)")
+            tracks.append(
+                SubtitleTrack(
+                    key=f"{_AUTO_PREFIX}{lang}" if auto else lang,
+                    lang=lang,
+                    label=f"{name} (automatic)" if auto else name,
+                    auto=auto,
+                    url=url,
+                )
+            )
+    return tracks
+
+
+def _vtt_time(ms: int) -> str:
+    """Milliseconds as the `HH:MM:SS.mmm` of a WebVTT cue."""
+    seconds, ms = divmod(ms, 1000)
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}.{ms:03d}"
+
+
+def json3_to_vtt(text: str, *, auto: bool) -> str:
+    """Turn YouTube's `json3` subtitles into WebVTT.
+
+    YouTube can answer WebVTT itself, but its automatic tracks then repeat each
+    line in two or three cues, for a display that rolls. In `json3` a line is
+    there one time. Automatic lines overlap for the same display, so each one
+    ends where the next one starts.
+
+    Raises:
+        YouTubeError: if `text` is not `json3`.
+    """
+    try:
+        events = json.loads(text)["events"]
+        cues: list[tuple[int, int, str]] = []
+        for event in events:
+            words = "".join(seg.get("utf8") or "" for seg in event.get("segs") or [])
+            # An empty line would end the cue.
+            lines = [line.strip() for line in words.splitlines() if line.strip()]
+            start, length = int(event.get("tStartMs") or 0), int(event.get("dDurationMs") or 0)
+            if lines and length > 0:
+                cues.append((start, start + length, "\n".join(lines)))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise YouTubeError("YouTube answered with no subtitles") from exc
+    cues.sort(key=lambda cue: cue[0])
+    parts = ["WEBVTT\n"]
+    for nth, (start, end, words) in enumerate(cues):
+        if auto and nth + 1 < len(cues):
+            end = min(end, max(cues[nth + 1][0], start + 1))
+        parts.append(f"{_vtt_time(start)} --> {_vtt_time(end)}\n{html.escape(words, quote=False)}\n")
+    return "\n".join(parts)
+
+
+async def fetch_subtitles(track: SubtitleTrack) -> str:
+    """The words of a track as WebVTT. Cached as long as a stream URL is.
+
+    Raises:
+        YouTubeError: if YouTube does not give them.
+    """
+    cached = _subtitle_cache.get(track.url)
+    if isinstance(cached, str):
+        return cached
+    parts = urlparse(track.url)
+    if (parts.scheme, parts.hostname, parts.path) != ("https", _SUBTITLE_HOST, _SUBTITLE_PATH):
+        raise YouTubeError("refusing to fetch subtitles from an unknown address")
+    try:
+        async with httpx2.AsyncClient(timeout=_SUBTITLE_TIMEOUT_S) as client:
+            answer = await client.get(track.url)
+            answer.raise_for_status()
+    except httpx2.HTTPError as exc:
+        # The text of the error has the signed URL in it.
+        raise YouTubeError(f"YouTube did not give the subtitles ({type(exc).__name__})") from exc
+    words = json3_to_vtt(answer.text, auto=track.auto)
+    _subtitle_cache.set(track.url, words)
+    return words
+
+
 def _resolve_stream_sync(video_id: str, max_height: int) -> ResolvedStream:
     opts = {**_BASE_OPTS, **_auth_opts(), "format": _format_for(max_height)}
     url = f"https://www.youtube.com/watch?v={video_id}"
@@ -433,6 +564,7 @@ def _resolve_stream_sync(video_id: str, max_height: int) -> ResolvedStream:
         duration_s=float(dur),
         video_url=video_url,
         audio_url=audio_url,
+        subtitles=_subtitle_tracks(info),
     )
 
 

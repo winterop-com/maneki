@@ -204,9 +204,9 @@ export interface VideoScanState {
 }
 
 export interface VideoSubtitleTrack {
-    /** `sidecar:<lang>` or `embed:<stream index>`. What a URL for the track is built from. */
+    /** `sidecar:<lang>`, `embed:<stream index>` or `youtube:<key>`. What a URL is built from. */
     track_id: string
-    kind: 'sidecar' | 'embedded'
+    kind: 'sidecar' | 'embedded' | 'youtube'
     lang: string
     label: string
     format: string
